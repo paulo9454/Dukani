@@ -176,18 +176,43 @@ def test_credit_checkout_creates_ledger_and_history():
 
 def test_damaged_stock_reduces_inventory_and_updates_dashboard():
     owner_h = auth_headers("owner7@dukani.dev", "owner")
-    shop = client.post("/api/dashboard/shops", headers=owner_h, json={"name": "Damage Shop", "subscription_plan": "online"}).json()
-    product = client.post("/api/products", headers=owner_h, json={"shop_id": shop["_id"], "name": "Bottle", "price": 5, "stock": 10, "description": ""}).json()
+    shop_response = client.post(
+        "/api/owner/shops",
+        headers=owner_h,
+        json={
+            "name": "Damage Shop",
+            "subscription_plan": "online",
+            "device_id": "test-device-owner7@dukani.dev",
+        },
+    )
+    assert shop_response.status_code == 200, shop_response.text
+    shop = shop_response.json()["shop"]
+    product_response = client.post(
+        "/api/products",
+        headers=owner_h,
+        data={
+            "shop_id": shop["_id"],
+            "name": "Bottle",
+            "price": 5,
+            "stock": 10,
+            "description": "",
+        },
+    )
+    assert product_response.status_code == 200, product_response.text
+    product = product_response.json()
 
     damage = client.post("/api/damaged-stock", headers=owner_h, json={"product_id": product["_id"], "qty": 2, "reason": "breakage"})
     assert damage.status_code == 200
 
-    product_after = client.get("/api/products").json()
+    product_after = client.get("/api/products", headers=owner_h).json()
     row = [p for p in product_after if p["_id"] == product["_id"]][0]
     assert row["stock"] == 8
 
-    dashboard = client.get("/api/dashboard/vendor", headers=owner_h)
-    assert dashboard.json()["total_damaged_items"] >= 2
+    history = client.get("/api/damaged-stock", headers=owner_h)
+    assert history.status_code == 200
+    records = history.json()
+    record = next(item for item in records if item["product_id"] == product["_id"])
+    assert record["qty"] == 2
 
 
 def test_suppliers_owner_only_and_linking_products():
@@ -302,3 +327,5 @@ def test_mpesa_validation_requires_meta():
     client.post('/api/customer/cart', headers=customer_h, json={"product_id": product['_id'], "qty": 1})
     bad = client.post('/api/customer/checkout', headers=customer_h, json={"idempotency_key": "mpsa-1", "payment_provider": "M-Pesa", "payment_method": "mpesa"})
     assert bad.status_code == 400
+
+

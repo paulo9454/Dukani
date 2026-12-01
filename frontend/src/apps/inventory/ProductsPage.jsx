@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getProducts } from "../../api/products";
 
 import ProductModal from "../../components/ProductModal";
 import RestockModal from "../../components/RestockModal";
+import DamageModal from "../../components/DamageModal";
 import ProductImage from "../../components/ProductImage";
 import API from "../../api/client";
 import DEFAULT_CATEGORIES, { categoryLabel } from "../../constants/categories";
@@ -17,12 +18,14 @@ function ProductsPage({ shopId }) {
   const [editProduct, setEditProduct] = useState(null);
 
   const [restockProductItem, setRestockProductItem] = useState(null);
+  const [damageProductItem, setDamageProductItem] = useState(null);
+  const [damageHistory, setDamageHistory] = useState([]);
   const [categories, setCategories] = useState([]);
 
   // =========================
   // LOAD PRODUCTS
   // =========================
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const data = await getProducts({ shop_id: shopId });
@@ -32,11 +35,27 @@ function ProductsPage({ shopId }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [shopId]);
+
+  const loadDamageHistory = useCallback(async () => {
+    try {
+      const res = await API.get("/api/damaged-stock");
+      const records = Array.isArray(res.data) ? res.data : [];
+      setDamageHistory(
+        records.filter((item) => String(item.shop_id) === String(shopId))
+      );
+    } catch (err) {
+      console.error("Failed to load damaged stock history", err);
+      setDamageHistory([]);
+    }
+  }, [shopId]);
 
   useEffect(() => {
-    if (shopId) load();
-  }, [shopId]);
+    if (shopId) {
+      load();
+      loadDamageHistory();
+    }
+  }, [shopId, load, loadDamageHistory]);
   
   useEffect(() => {
   if (!shopId) return;
@@ -328,6 +347,12 @@ function ProductsPage({ shopId }) {
               >
                 📦 Restock
               </button>
+              <button
+                data-testid={`inventory-damage-${p._id}`}
+                onClick={() => setDamageProductItem(p)}
+              >
+                ⚠️ Record Damage
+              </button>
             </div>
           </div>
         </div>
@@ -336,6 +361,53 @@ function ProductsPage({ shopId }) {
       {/* =========================
           PRODUCT MODAL
       ========================= */}
+      <section
+        data-testid="inventory-damage-history"
+        style={{ marginTop: 28 }}
+      >
+        <h3>⚠️ Damaged Stock History</h3>
+
+        {damageHistory.length === 0 ? (
+          <p style={{ color: "#64748b" }}>No damaged stock recorded for this shop.</p>
+        ) : (
+          <div style={{ display: "grid", gap: 8 }}>
+            {[...damageHistory]
+              .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+              .map((item) => (
+                <div
+                  key={item._id}
+                  style={{
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 8,
+                    padding: 12,
+                    background: "#fff",
+                  }}
+                >
+                  <strong>{item.product_name || "Product"}</strong>
+                  <div style={{ fontSize: 13, marginTop: 4 }}>
+                    Quantity: {item.qty} {item.unit_label || item.variant_name || ""}
+                  </div>
+                  {item.base_quantity != null && (
+                    <div style={{ fontSize: 13 }}>
+                      Stock deducted: {item.base_quantity} {item.base_unit}
+                    </div>
+                  )}
+                  <div style={{ fontSize: 13 }}>
+                    Reason: {item.reason || "Unspecified"}
+                  </div>
+                  <div style={{ fontSize: 13, color: "#b91c1c", fontWeight: 700 }}>
+                    Recorded loss: KES {Number(item.loss_value || 0).toFixed(2)}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
+                    {item.created_at
+                      ? new Date(item.created_at).toLocaleString()
+                      : "Date unavailable"}
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
+      </section>
       {showModal && (
         <ProductModal
           open={showModal}
@@ -360,8 +432,23 @@ function ProductsPage({ shopId }) {
           onSuccess={load}
         />
       )}
+      {damageProductItem && (
+        <DamageModal
+          open={true}
+          product={damageProductItem}
+          onClose={() => setDamageProductItem(null)}
+          onSuccess={async () => {
+            await Promise.all([load(), loadDamageHistory()]);
+          }}
+        />
+      )}
     </div>
   );
 }
 
 export default ProductsPage;
+
+
+
+
+

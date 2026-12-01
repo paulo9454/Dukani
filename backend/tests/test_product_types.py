@@ -724,3 +724,81 @@ def test_restock_returns_503_when_mongodb_session_start_fails(
         "product_id": pid, "type": "RESTOCK",
     }) == 0
 
+
+
+# ─────────────────────────────────────────────────────────────
+# DAMAGED STOCK — unit-based and variant products
+# ─────────────────────────────────────────────────────────────
+
+def test_damaged_stock_deducts_unit_based_stock_and_records_loss(
+    client, owner_token, shop_id,
+):
+    units = [{"label": "250g", "quantity": 250, "price": 45}]
+    pid = _create(
+        client, owner_token, shop_id=shop_id, name="Damaged Sugar",
+        product_type="unit_based", base_unit="kg",
+        base_stock_quantity=5, buying_price=120,
+        selling_units=json.dumps(units),
+    ).json()["_id"]
+
+    res = client.post(
+        "/api/damaged-stock",
+        headers=_auth(owner_token),
+        json={
+            "product_id": pid,
+            "qty": 2,
+            "unit_label": "250g",
+            "reason": "Broken packaging",
+        },
+    )
+
+    assert res.status_code == 200, res.text
+    damage = res.json()
+    saved = get_db().products.find_one({"_id": pid})
+
+    assert saved["base_stock_quantity"] == 4500
+    assert damage["product_type"] == "unit_based"
+    assert damage["qty"] == 2
+    assert damage["unit_label"] == "250g"
+    assert damage["base_quantity"] == 500
+    assert damage["base_unit"] == "kg"
+    assert damage["loss_value"] == 60
+    assert damage["reason"] == "Broken packaging"
+
+
+def test_damaged_stock_deducts_only_selected_variant_and_records_loss(
+    client, owner_token, shop_id,
+):
+    variants = [
+        {"name": "Small", "stock": 4, "price": 100, "buying_price": 70},
+        {"name": "Large", "stock": 7, "price": 200, "buying_price": 90},
+    ]
+    pid = _create(
+        client, owner_token, shop_id=shop_id, name="Damaged Shirts",
+        product_type="variant", buying_price=60,
+        variants=json.dumps(variants),
+    ).json()["_id"]
+
+    res = client.post(
+        "/api/damaged-stock",
+        headers=_auth(owner_token),
+        json={
+            "product_id": pid,
+            "qty": 3,
+            "variant_name": "Large",
+            "reason": "Torn",
+        },
+    )
+
+    assert res.status_code == 200, res.text
+    damage = res.json()
+    saved = get_db().products.find_one({"_id": pid})
+    by_name = {item["name"]: item for item in saved["variants"]}
+
+    assert by_name["Small"]["stock"] == 4
+    assert by_name["Large"]["stock"] == 4
+    assert damage["product_type"] == "variant"
+    assert damage["variant_name"] == "Large"
+    assert damage["qty"] == 3
+    assert damage["loss_value"] == 270
+    assert damage["reason"] == "Torn"
