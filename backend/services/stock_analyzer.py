@@ -6,7 +6,7 @@ def analyze_stock_alerts(shop_ids: list[str] | None = None):
     alerts = []
 
     product_filter = {}
-    if shop_ids:
+    if shop_ids is not None:
         product_filter["shop_id"] = {"$in": shop_ids}
 
     products = list(db.products.find(product_filter))

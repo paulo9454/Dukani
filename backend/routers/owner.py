@@ -6,7 +6,7 @@ from backend.services.trial_device import hash_trial_device_id
 import os
 import uuid
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pymongo.errors import DuplicateKeyError
 
 router = APIRouter(prefix="/api/owner", tags=["owner"])
@@ -334,21 +334,41 @@ def subscribe_shop(
     # Admin override — admins can set plans without payment (internal tool).
     if user["role"] == "admin" and payload.get("admin_override") is True:
         online = plan == "pos_online"
+        activation_start = datetime.now(timezone.utc)
+        subscription_end = activation_start + timedelta(days=30)
+        start_iso = activation_start.isoformat()
+        end_iso = subscription_end.isoformat()
+
         db.shops.update_one(
             {"_id": shop_id},
             {"$set": {
                 "subscription_plan": plan,
+                "subscription_status": "active",
+                "subscription_start": start_iso,
+                "subscription_end": end_iso,
                 "online_enabled": online,
                 "is_online_enabled": online,
-                "subscription_status": "active",
+                "pos_enabled": True,
             }},
         )
         db.subscriptions.update_one(
             {"shop_id": shop_id},
-            {"$set": {"plan": plan, "is_paid": True, "status": "active"}},
+            {"$set": {
+                "plan": plan,
+                "status": "active",
+                "is_paid": True,
+                "subscription_start": start_iso,
+                "subscription_end": end_iso,
+            }},
             upsert=True,
         )
-        return {"activated": True, "plan": plan, "online_enabled": online, "admin_override": True}
+        return {
+            "activated": True,
+            "plan": plan,
+            "online_enabled": online,
+            "subscription_end": end_iso,
+            "admin_override": True,
+        }
 
     email = user.get("email") or shop.get("contact_email")
     if not email:

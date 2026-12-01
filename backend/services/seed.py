@@ -61,21 +61,21 @@ def seed_full_data():
     from datetime import datetime, timezone, timedelta
     now_dt = datetime.now(timezone.utc)
     now = now_dt.isoformat()
-    trial_end = (now_dt + timedelta(days=30)).isoformat()
+    subscription_end = (now_dt + timedelta(days=30)).isoformat()
     shops = [
         {
             "_id": shop_main, "name": "Seed Main Shop", "slug": "seed-main-shop", "owner_id": owner_id,
             "subscription_plan": "pos_online",
             "online_enabled": True, "is_online_enabled": True, "pos_enabled": True,
             "subscription_status": "active",
-            "trial_start_at": now, "trial_end_at": trial_end,
+            "subscription_start": now, "subscription_end": subscription_end,
         },
         {
             "_id": shop_branch, "name": "Seed Branch Shop", "slug": "seed-branch-shop", "owner_id": owner_id,
             "subscription_plan": "pos_online",
             "online_enabled": True, "is_online_enabled": True, "pos_enabled": True,
             "subscription_status": "active",
-            "trial_start_at": now, "trial_end_at": trial_end,
+            "subscription_start": now, "subscription_end": subscription_end,
         },
     ]
     for s in shops:
@@ -87,8 +87,8 @@ def seed_full_data():
                 "plan": "pos_online",
                 "status": "active",
                 "is_paid": True,
-                "trial_start": now,
-                "trial_end": trial_end,
+                "subscription_start": now,
+                "subscription_end": subscription_end,
             }},
             upsert=True,
         )

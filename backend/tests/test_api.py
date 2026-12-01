@@ -16,7 +16,13 @@ client = TestClient(app)
 def auth_headers(email: str, role: str):
     register = client.post(
         "/api/auth/register",
-        json={"email": email, "password": "Passw0rd!", "full_name": role, "role": role},
+        json={
+            "email": email,
+            "password": "Passw0rd!",
+            "full_name": role,
+            "role": role,
+            "device_id": f"test-device-{email}" if role == "owner" else None,
+        },
     )
     token = register.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
@@ -187,8 +193,16 @@ def test_damaged_stock_reduces_inventory_and_updates_dashboard():
 def test_suppliers_owner_only_and_linking_products():
     owner_h = auth_headers("owner8@dukani.dev", "owner")
     shopkeeper_h = auth_headers("keeper8@dukani.dev", "shopkeeper")
-    shop = client.post("/api/dashboard/shops", headers=owner_h, json={"name": "Supply Shop", "subscription_plan": "online"}).json()
-    product = client.post("/api/products", headers=owner_h, json={"shop_id": shop["_id"], "name": "Cable", "price": 12, "stock": 20, "description": ""}).json()
+    shop_response = client.post("/api/owner/shops", headers=owner_h, json={"name": "Supply Shop", "subscription_plan": "online", "device_id": "test-device-owner8@dukani.dev"})
+    assert shop_response.status_code == 200, f"Shop creation failed: {shop_response.status_code} {shop_response.text}"
+    shop = shop_response.json()["shop"]
+    product_response = client.post(
+        "/api/products",
+        headers=owner_h,
+        data={"shop_id": shop["_id"], "name": "Cable", "price": "12", "stock": "20", "description": ""},
+    )
+    assert product_response.status_code == 200, f"Product creation failed: {product_response.status_code} {product_response.text}"
+    product = product_response.json()
 
     denied = client.post("/api/suppliers", headers=shopkeeper_h, json={"name": "No Access"})
     assert denied.status_code == 403

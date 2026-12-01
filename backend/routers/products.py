@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from backend.db.mongo import get_db
 from backend.core.deps import require_roles, get_assigned_shop_ids, assert_shop_access
+from backend.services.subscription_service import require_pos
 import uuid
 import json
 from datetime import datetime
@@ -154,6 +155,8 @@ async def create_product(
 ):
     db = get_db()
     assert_shop_access(user, shop_id)
+    if user.get('role') != 'admin':
+        require_pos(db, shop_id)
 
     # Parse + sanitize selling_units / variants up front so we never
     # persist garbage that would break checkout later.
@@ -261,6 +264,8 @@ async def update_product(
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
     assert_shop_access(user, product.get("shop_id"))
+    if user.get("role") != "admin":
+        require_pos(db, product.get("shop_id"))
     if shop_id is not None and shop_id != product.get("shop_id"):
         raise HTTPException(status_code=400, detail="shop_id cannot be changed here")
 
@@ -394,5 +399,7 @@ def delete_product(
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
     assert_shop_access(user, product.get("shop_id"))
+    if user.get("role") != "admin":
+        require_pos(db, product.get("shop_id"))
     db.products.delete_one({"_id": product_id})
     return {"message": "Product deleted"}

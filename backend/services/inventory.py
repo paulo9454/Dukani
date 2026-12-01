@@ -1,102 +1,163 @@
-"""Inventory reservation/release service.
-
-Stock is decremented atomically at reservation time (order creation) — that
-prevents overselling under concurrency. We also track `reserved` for visibility.
-On payment failure we RESTORE stock; on success we just clear the reservation.
-"""
 from __future__ import annotations
 
 from backend.db.mongo import get_db
 
 
-def restore_order_stock(order_id: str) -> bool:
-    """Idempotently restore stock for a cancelled/failed order.
+def _claim_inventory_resolution(db, order_id: str, resolution: str):
+    """Atomically choose one permanent inventory outcome for an order."""
+    order = db.orders.find_one({"_id": order_id})
+    if not order:
+        return None
 
-    Handles all three product types — standard (`stock`), unit-based
-    (`base_stock_quantity` + reserved_base) and variant (per-variant
-    stock). Order line items carry the metadata needed to know which
-    bucket to restore.
-    """
+    payment_status = order.get("payment_status")
+    if resolution == "restored" and payment_status == "success":
+        return None
+    if resolution == "committed" and payment_status != "success":
+        return None
+
+    if resolution == "restored":
+        if order.get("reservation_committed"):
+            return None
+    elif resolution == "committed":
+        if order.get("stock_restored"):
+            return None
+
+    existing = order.get("inventory_resolution")
+    if existing and existing != resolution:
+        return None
+
+    result = db.orders.update_one(
+        {
+            "_id": order_id,
+            "$or": [
+                {"inventory_resolution": {"$exists": False}},
+                {"inventory_resolution": resolution},
+            ],
+        },
+        {"$set": {"inventory_resolution": resolution}},
+    )
+
+    if result.matched_count:
+        return order
+
+    current = db.orders.find_one({"_id": order_id})
+    if current and current.get("inventory_resolution") == resolution:
+        return current
+
+    return None
+
+
+def _apply_product_adjustment(db, query, increments, operation_id: str) -> bool:
+    """Apply one product adjustment once, atomically with its marker."""
+    guarded_query = {
+        **query,
+        "inventory_operation_ids": {"$ne": operation_id},
+    }
+
+    result = db.products.update_one(
+        guarded_query,
+        {
+            "$inc": increments,
+            "$addToSet": {"inventory_operation_ids": operation_id},
+        },
+    )
+
+    if result.matched_count:
+        return True
+
+    product = db.products.find_one(query)
+    return bool(
+        product
+        and operation_id in (product.get("inventory_operation_ids") or [])
+    )
+
+
+def _process_order_inventory(order_id: str, resolution: str) -> bool:
     db = get_db()
     order = db.orders.find_one({"_id": order_id})
     if not order:
         return False
-    if order.get("stock_restored"):
-        return True
+
+    completed_flag = (
+        "stock_restored" if resolution == "restored"
+        else "reservation_committed"
+    )
+
+    if order.get(completed_flag):
+        return order.get("inventory_resolution") == resolution
+
+    order = _claim_inventory_resolution(db, order_id, resolution)
+    if not order:
+        return False
+
     shop_id = order.get("shop_id")
-    for item in order.get("items", []) or []:
+
+    for index, item in enumerate(order.get("items", []) or []):
         qty = int(item.get("quantity") or item.get("qty") or 0)
         if qty <= 0:
             continue
-        product_id = item.get("product_id")
 
-        # ── unit-based ──
+        product_id = item.get("product_id")
+        if not product_id:
+            return False
+
+        operation_id = f"{order_id}:{resolution}:{index}"
+        query = {"_id": product_id, "shop_id": shop_id}
+
         if item.get("unit_label") and item.get("unit_quantity"):
             amount = float(item["unit_quantity"]) * qty
-            db.products.update_one(
-                {"_id": product_id, "shop_id": shop_id},
-                {"$inc": {
-                    "base_stock_quantity": amount,
-                    "reserved_base": -amount,
-                }},
+            increments = (
+                {"base_stock_quantity": amount, "reserved_base": -amount}
+                if resolution == "restored"
+                else {"reserved_base": -amount}
             )
-            continue
 
-        # ── variant ──
-        if item.get("variant_name"):
-            db.products.update_one(
-                {
-                    "_id": product_id,
-                    "shop_id": shop_id,
-                    "variants.name": item["variant_name"],
-                },
-                {"$inc": {
-                    "variants.$.stock": qty,
-                    "variants.$.reserved": -qty,
-                }},
+        elif item.get("variant_name"):
+            query["variants.name"] = item["variant_name"]
+            increments = (
+                {"variants.$.stock": qty, "variants.$.reserved": -qty}
+                if resolution == "restored"
+                else {"variants.$.reserved": -qty}
             )
-            continue
 
-        # ── standard (legacy / current default) ──
-        db.products.update_one(
-            {"_id": product_id, "shop_id": shop_id},
-            {"$inc": {"stock": qty, "reserved": -qty}},
-        )
-    db.orders.update_one({"_id": order_id}, {"$set": {"stock_restored": True}})
-    return True
+        else:
+            increments = (
+                {"stock": qty, "reserved": -qty}
+                if resolution == "restored"
+                else {"reserved": -qty}
+            )
+
+        if not _apply_product_adjustment(
+            db, query, increments, operation_id
+        ):
+            return False
+
+    completed = db.orders.update_one(
+        {
+            "_id": order_id,
+            "inventory_resolution": resolution,
+        },
+        {"$set": {completed_flag: True}},
+    )
+
+    if not completed.matched_count:
+        return False
+
+    verified = db.orders.find_one(
+        {
+            "_id": order_id,
+            "inventory_resolution": resolution,
+            completed_flag: True,
+        }
+    )
+    return verified is not None
+
+
+def restore_order_stock(order_id: str) -> bool:
+    """Restore reserved stock once for a cancelled or failed order."""
+    return _process_order_inventory(order_id, "restored")
 
 
 def commit_order_reservation(order_id: str) -> bool:
-    """On payment success: stock is already decremented; just clear the reserved counter."""
-    db = get_db()
-    order = db.orders.find_one({"_id": order_id})
-    if not order or order.get("reservation_committed"):
-        return False
-    shop_id = order.get("shop_id")
-    for item in order.get("items", []) or []:
-        qty = int(item.get("quantity") or item.get("qty") or 0)
-        if qty <= 0:
-            continue
-        product_id = item.get("product_id")
-
-        if item.get("unit_label") and item.get("unit_quantity"):
-            amount = float(item["unit_quantity"]) * qty
-            db.products.update_one(
-                {"_id": product_id, "shop_id": shop_id},
-                {"$inc": {"reserved_base": -amount}},
-            )
-            continue
-
-        if item.get("variant_name"):
-            db.products.update_one(
-                {"_id": product_id, "shop_id": shop_id, "variants.name": item["variant_name"]},
-                {"$inc": {"variants.$.reserved": -qty}},
-            )
-            continue
-
-        db.products.update_one(
-            {"_id": product_id, "shop_id": shop_id},
-            {"$inc": {"reserved": -qty}},
-        )
-    db.orders.update_one({"_id": order_id}, {"$set": {"reservation_committed": True}})
-    return True
+    """Clear reserved counters once after successful payment."""
+    return _process_order_inventory(order_id, "committed")

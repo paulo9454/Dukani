@@ -10,7 +10,7 @@ function Dashboard() {
     revenue: 0,
   });
   const [analytics, setAnalytics] = useState([]); // per-shop 30-day summary
-  const [trialShops, setTrialShops] = useState([]); // shops on free trial
+  const [subscriptionShops, setSubscriptionShops] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -60,23 +60,29 @@ function Dashboard() {
           revenue,
         });
 
-        // Compute trial badges — show a banner when any shop is on the
-        // 30-day free trial so owners know exactly how many days remain.
+        // Use the backend's canonical countdown for both trial and paid plans.
         if (!cancelled) {
-          const now = Date.now();
-          const trials = shopList
-            .filter((s) => s.trial_end_at || s.subscription_status === "trial")
+          const subscriptions = shopList
+            .filter((s) =>
+              ["trial", "active", "expired"].includes(s.subscription_status) ||
+              (s.trial_end_at && !s.subscription_status)
+            )
             .map((s) => {
-              // Use the backend's canonical subscription calculation so this
-              // banner always agrees with the POS & Subscription Access page.
-              const daysLeft = Math.max(
-                0,
-                Number(s.subscription_days_left ?? 0)
-              );
+              const rawDays = s.subscription_days_left;
+              const parsedDays = rawDays == null ? null : Number(rawDays);
+              const daysLeft =
+                parsedDays == null || !Number.isFinite(parsedDays)
+                  ? null
+                  : Math.max(0, parsedDays);
+              const isTrial =
+                s.subscription_plan === "trial" ||
+                s.subscription_status === "trial" ||
+                (!s.subscription_status && Boolean(s.trial_end_at));
               const expired = s.subscription_status === "expired";
-              return { shop: s, daysLeft, expired };
+
+              return { shop: s, daysLeft, expired, isTrial };
             });
-          setTrialShops(trials);
+          setSubscriptionShops(subscriptions);
         }
 
         // Load 30-day analytics for each shop in parallel so owners see the
@@ -134,12 +140,33 @@ function Dashboard() {
     <div data-testid="owner-dashboard">
       <h2>📊 Owner Dashboard</h2>
 
-      {trialShops.map(({ shop, daysLeft, expired }) => {
+      {subscriptionShops.map(({ shop, daysLeft, expired, isTrial }) => {
+        const needsAction = expired || (daysLeft != null && daysLeft <= 14);
         const tone = expired
           ? { bg: "#fee2e2", border: "#fecaca", color: "#991b1b" }
-          : daysLeft < 5
+          : needsAction
           ? { bg: "#fef3c7", border: "#fde68a", color: "#92400e" }
           : { bg: "#dcfce7", border: "#bbf7d0", color: "#166534" };
+
+        const planName = isTrial
+          ? "Free trial"
+          : shop.subscription_plan === "pos_online"
+          ? "POS Online"
+          : shop.subscription_plan === "pos"
+          ? "POS"
+          : "Subscription";
+
+        let message;
+        if (expired) {
+          message = isTrial
+            ? " — Your free trial has expired. Upgrade to continue."
+            : " — Your subscription has expired. Renew to continue.";
+        } else if (daysLeft == null) {
+          message = ` — ${planName} is active.`;
+        } else {
+          message = ` — ${planName} active, ${daysLeft} day${daysLeft === 1 ? "" : "s"} left.`;
+        }
+
         return (
           <div
             key={shop._id}
@@ -160,13 +187,11 @@ function Dashboard() {
             }}
           >
             <span>
-              {expired ? "⛔" : daysLeft < 5 ? "⚠️" : "🎉"}
+              {expired ? "⛔" : needsAction ? "⚠️" : "✓"}
               <b style={{ marginLeft: 6 }}>{shop.name}</b>
-              {expired
-                ? " — Your free trial has expired. Subscribe to keep selling."
-                : ` — Free trial active, ${daysLeft} day${daysLeft === 1 ? "" : "s"} left.`}
+              {message}
             </span>
-            {(expired || daysLeft < 5) && (
+            {needsAction && (
               <button
                 data-testid={`trial-upgrade-${shop._id}`}
                 onClick={() => (window.location.hash = "#shops")}
@@ -180,12 +205,37 @@ function Dashboard() {
                   cursor: "pointer",
                 }}
               >
-                Subscribe now →
+                {isTrial ? "Upgrade now →" : "Renew now →"}
               </button>
             )}
           </div>
         );
       })}
+
+      <section
+        data-testid="subscription-reminder-integration"
+        style={{
+          marginTop: 18,
+          padding: 16,
+          border: "1px solid #e2e8f0",
+          borderRadius: 10,
+          background: "#f8fafc",
+        }}
+      >
+        <h3 style={{ margin: "0 0 12px", color: "#0f172a" }}>
+          Subscription Reminder Automation
+        </h3>
+        <p style={{ margin: "0 0 12px", color: "#475569", fontSize: 14 }}>
+          Automatic subscription reminders are being prepared. Production
+          scheduling and delivery will be enabled after background services
+          are integrated.
+        </p>
+        <div style={{ display: "grid", gap: 8, fontSize: 14 }}>
+          <div>✓ Reminder rules and expiry calculations — Implemented</div>
+          <div>◷ Automatic daily scheduling — Pending integration</div>
+          <div>◷ Production notification delivery — Pending integration</div>
+        </div>
+      </section>
 
       {error && (
         <div

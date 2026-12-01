@@ -23,31 +23,34 @@ const PLAN_LABEL = {
   pos_online: "POS Online",
 };
 
-function daysUntil(iso) {
-  if (!iso) return null;
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return null;
-  return Math.ceil((t - Date.now()) / (24 * 60 * 60 * 1000));
-}
-
 function pickMostUrgent(shops) {
   if (!Array.isArray(shops) || shops.length === 0) return null;
   // Map each shop to a "state" row we can sort.
   const rows = shops.map((s) => {
     const plan = s.subscription_plan || null;
-    const end = s.subscription_end || null;
     const status = s.subscription_status || null;
-    const active = plan && status === "active";
-    const d = daysUntil(end);
-    return { shop: s, plan, end, status, active, daysLeft: d };
+    const rawDays = s.subscription_days_left;
+    const parsedDays = rawDays == null ? null : Number(rawDays);
+    const daysLeft =
+      parsedDays == null || !Number.isFinite(parsedDays)
+        ? null
+        : Math.max(0, parsedDays);
+    const active = status === "active" || status === "trial";
+    const expired = status === "expired";
+    const isTrial = plan === "trial" || status === "trial";
+
+    return { shop: s, plan, status, active, expired, isTrial, daysLeft };
   });
-  // Priority: expired > expiring soon > healthy > none.
+
+  // Priority: expired > expiring soon > healthy > inactive.
   rows.sort((a, b) => {
     const score = (r) => {
-      if (!r.active) return -1; // no plan — least info
+      if (r.expired) return 100;
+      if (!r.active) return -1;
       if (r.daysLeft == null) return 0;
-      if (r.daysLeft <= 0) return 100;
-      return 50 - Math.min(r.daysLeft, 50);
+      if (r.daysLeft <= 7) return 80 - r.daysLeft;
+      if (r.daysLeft <= 14) return 60 - r.daysLeft;
+      return 40 - Math.min(r.daysLeft, 40);
     };
     return score(b) - score(a);
   });
@@ -79,34 +82,36 @@ export default function PlanBadge({ testId = "plan-badge" }) {
   // No shops at all → don't clutter header.
   if (!row.shop) return null;
 
-  const { plan, active, daysLeft, shop } = row;
+  const { plan, active, expired, isTrial, daysLeft, shop } = row;
 
   let variant = "muted"; // gray
   let label;
   let cta;
 
-  if (!active) {
+  const planName = isTrial ? "Free trial" : (PLAN_LABEL[plan] || plan);
+
+  if (expired) {
+    variant = "danger";
+    label = isTrial ? "Trial expired" : "Subscription expired";
+    cta = isTrial ? "Upgrade" : "Renew";
+  } else if (!active) {
     variant = "muted";
     label = "No active plan";
     cta = "Activate";
-  } else if (daysLeft != null && daysLeft <= 0) {
-    variant = "danger";
-    label = "Expired";
-    cta = "Renew";
   } else if (daysLeft != null && daysLeft <= 7) {
     variant = "danger";
-    label = `${PLAN_LABEL[plan] || plan} · ${daysLeft}d left`;
-    cta = "Renew";
+    label = `${planName} · ${daysLeft}d left`;
+    cta = isTrial ? "Upgrade" : "Renew";
   } else if (daysLeft != null && daysLeft <= 14) {
     variant = "warn";
-    label = `${PLAN_LABEL[plan] || plan} · ${daysLeft}d left`;
-    cta = "Renew";
+    label = `${planName} · ${daysLeft}d left`;
+    cta = isTrial ? "Upgrade" : "Renew";
   } else {
     variant = "ok";
     label = daysLeft != null
-      ? `${PLAN_LABEL[plan] || plan} · ${daysLeft}d left`
-      : `${PLAN_LABEL[plan] || plan}`;
-    cta = null; // healthy — no CTA, just a chip
+      ? `${planName} · ${daysLeft}d left`
+      : planName;
+    cta = null;
   }
 
   const styles = {
@@ -133,7 +138,7 @@ export default function PlanBadge({ testId = "plan-badge" }) {
     try {
       setBusy(true);
       // Default to the existing plan, or pos_online if none.
-      const targetPlan = plan || "pos_online";
+      const targetPlan = isTrial ? "pos_online" : (plan || "pos_online");
       const res = await API.post(`/api/owner/shops/${shop._id}/subscribe`, {
         plan: targetPlan,
         callback_url: `${window.location.origin}/payment-success`,

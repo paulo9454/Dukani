@@ -31,6 +31,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Body, Request, Header
 from backend.core.deps import require_roles, get_current_user_optional
 from backend.db.mongo import get_db
+from backend.services.subscription_service import parse_dt
 from backend.services.inventory import restore_order_stock, commit_order_reservation
 from backend.services.analytics import (
     already_paid as _already_paid,
@@ -62,63 +63,113 @@ def _get_order_or_none(order_id: str | None):
 
 
 def _mark_order_payment(order_id: str | None, status: str, method: str, provider: str):
-    """status: pending | success | failed."""
-    if not order_id:
-        return
-    db = get_db()
-    updates = {
-        "payment_status": status,
-        "payment_method": method,
-        "payment_provider": provider,
-        "payment_updated_at": _now_iso(),
-    }
-    if status == "success":
-        updates["status"] = "paid"
-    elif status == "failed":
-        updates["status"] = "cancelled"
-    db.orders.update_one({"_id": order_id}, {"$set": updates})
+    """Atomically settle an order before applying its inventory side effects."""
+    if not order_id or status not in {"pending", "success", "failed"}:
+        return False
 
-    # Side effects
+    db = get_db()
+    now = _now_iso()
+
+    if status == "pending":
+        result = db.orders.update_one(
+            {
+                "_id": order_id,
+                "payment_status": "pending",
+                "inventory_resolution": {"$exists": False},
+            },
+            {
+                "$set": {
+                    "payment_status": "pending",
+                    "payment_method": method,
+                    "payment_provider": provider,
+                    "payment_updated_at": now,
+                }
+            },
+        )
+        return bool(result.matched_count)
+
+    resolution = "committed" if status == "success" else "restored"
+    order_status = "paid" if status == "success" else "cancelled"
+
+    result = db.orders.update_one(
+        {
+            "_id": order_id,
+            "payment_status": "pending",
+            "$or": [
+                {"inventory_resolution": {"$exists": False}},
+                {"inventory_resolution": resolution},
+            ],
+        },
+        {
+            "$set": {
+                "payment_status": status,
+                "payment_method": method,
+                "payment_provider": provider,
+                "payment_updated_at": now,
+                "status": order_status,
+                "inventory_resolution": resolution,
+            }
+        },
+    )
+
+    if not result.matched_count:
+        current = db.orders.find_one({"_id": order_id})
+        if not current or current.get("inventory_resolution") != resolution:
+            return False
+        if current.get("payment_status") != status:
+            return False
+
     if status == "success":
-        commit_order_reservation(order_id)
-    elif status == "failed":
-        restore_order_stock(order_id)
+        return commit_order_reservation(order_id)
+
+    return restore_order_stock(order_id)
 
 
 def _idempotent_settle(reference: str, status: str) -> tuple[bool, dict | None]:
-    """Returns (already_processed, existing_record).
+    """Atomically claim a pending M-Pesa payment for callback settlement.
 
-    A payment whose status is already success/failed is locked — we must NOT
-    flip it again, otherwise duplicate webhooks could break the order state.
+    Returns (already_handled, payment). A processing claim can be recovered
+    after its two-minute lease expires if Daraja delivers the callback again.
     """
+    if status not in {"success", "failed"}:
+        return True, None
+
     db = get_db()
-    record = db.payments.find_one({"reference": reference})
-    if record and record.get("status") in {"success", "failed"} and record.get("status") == status:
-        return True, record
-    if record and record.get("status") in {"success", "failed"}:
-        # Status conflict (e.g. webhook says failed after success) — log and ignore.
-        logger.warning("payment %s already settled as %s, ignoring %s", reference, record.get("status"), status)
-        return True, record
-    return False, record
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    lease_until = (now + timedelta(minutes=2)).isoformat()
+
+    claimed = db.payments.find_one_and_update(
+        {
+            "reference": reference,
+            "provider": "mpesa",
+            "status": "pending",
+            "$or": [
+                {"mpesa_callback_state": {"$exists": False}},
+                {"mpesa_callback_state": "pending"},
+                {
+                    "mpesa_callback_state": "processing",
+                    "mpesa_callback_lease_until": {"$lte": now_iso},
+                },
+            ],
+        },
+        {
+            "$set": {
+                "mpesa_callback_state": "processing",
+                "mpesa_callback_lease_until": lease_until,
+                "mpesa_callback_attempted_at": now_iso,
+            }
+        },
+        return_document=True,
+    )
+
+    if claimed:
+        return False, claimed
+
+    record = db.payments.find_one({"reference": reference, "provider": "mpesa"})
+    return True, record
 
 
-# ─────────────────────────────────────────────────────────────────
-# COMPARE PROVIDERS
-# ─────────────────────────────────────────────────────────────────
-@router.get("/providers/compare")
-def compare_providers():
-    return {
-        "providers": [
-            {"name": "Paystack", "fee_percent": 1.5, "supports_marketplace": True, "methods": ["card", "bank"]},
-            {"name": "M-Pesa", "fee_percent": 1.7, "supports_marketplace": False, "methods": ["mpesa"]},
-            {"name": "Cash", "fee_percent": 0, "supports_marketplace": False, "methods": ["cash"]},
-        ]
-    }
-
-
-# ─────────────────────────────────────────────────────────────────
-# PAYSTACK
-# ─────────────────────────────────────────────────────────────────
 def _paystack_live() -> bool:
     return bool(os.getenv("PAYSTACK_SECRET_KEY"))
 
@@ -220,71 +271,192 @@ def paystack_initialize(
     }
 
 
-def _activate_subscription(payment: dict) -> bool:
-    """Flip a shop's subscription state after a verified Paystack payment.
 
-    Called from BOTH the webhook and the return-to-site verify endpoint so
-    activation is resilient to webhook delivery issues. Idempotent — only
-    activates once per payment record.
+def _activate_subscription(payment: dict) -> bool:
+    """Activate or renew a subscription exactly once per successful payment.
+
+    The activation dates are persisted on the payment before updating the
+    shop and subscription records. Retries therefore reuse the same dates.
     """
-    if not payment:
-        return False
     if payment.get("status") != "success":
         return False
+
     if payment.get("subscription_activated_at"):
-        return False  # already activated
-    plan = payment.get("subscription_plan")
-    shop_id = payment.get("shop_id")
-    if not plan or not shop_id:
         return False
-    if plan not in {"pos", "pos_online"}:
-        logger.warning("refusing to activate unknown plan: %s", plan)
+
+    reference = payment.get("reference")
+    if not reference:
         return False
 
     db = get_db()
     now = datetime.now(timezone.utc)
-    end = now + timedelta(days=30)
-    online = plan == "pos_online"
+    now_iso = now.isoformat()
+    lease_until = (now + timedelta(minutes=2)).isoformat()
 
-    db.shops.update_one(
-        {"_id": shop_id},
-        {"$set": {
-            "subscription_plan": plan,
-            "subscription_status": "active",
-            "online_enabled": online,
-            "is_online_enabled": online,
-              "subscription_start": now.isoformat(),
-              "subscription_end": end.isoformat(),
-            "subscription_last_reference": payment.get("reference"),
-        }},
-    )
-    db.subscriptions.update_one(
-        {"shop_id": shop_id},
-        {"$set": {
-            "shop_id": shop_id,
-            "plan": plan,
-            "status": "active",
-            "is_paid": True,
-            "payment_reference": payment.get("reference"),
-              "subscription_start": now.isoformat(),
-              "subscription_end": end.isoformat(),
-            "updated_at": now.isoformat(),
-        }},
-        upsert=True,
-    )
-    db.payments.update_one(
-        {"reference": payment.get("reference")},
-        {"$set": {"subscription_activated_at": now.isoformat()}},
-    )
-    logger.info(
-        "subscription activated shop=%s plan=%s reference=%s",
-        shop_id, plan, payment.get("reference"),
-    )
-    return True
+    # Always reload the payment to avoid relying on stale webhook/verify data.
+    current_payment = db.payments.find_one({"reference": reference})
+    if not current_payment or current_payment.get("status") != "success":
+        return False
 
+    if current_payment.get("subscription_activated_at"):
+        return False
 
-@router.get("/paystack/verify")
-@router.post("/paystack/verify")
+    plan = current_payment.get("subscription_plan")
+    shop_id = current_payment.get("shop_id")
+
+    if not plan or not shop_id:
+        return False
+
+    if plan not in {"pos", "pos_online"}:
+        logger.warning("refusing to activate unknown plan: %s", plan)
+        return False
+
+    # Atomically claim activation. A concurrent request must wait until
+    # this worker finishes or its two-minute lease expires.
+    claimed = db.payments.find_one_and_update(
+        {
+            "reference": reference,
+            "status": "success",
+            "subscription_activated_at": {"$exists": False},
+            "$or": [
+                {"subscription_activation_state": {"$exists": False}},
+                {"subscription_activation_state": "pending"},
+                {
+                    "subscription_activation_state": "processing",
+                    "subscription_activation_lease_until": {"$lte": now_iso},
+                },
+            ],
+        },
+        {
+            "$set": {
+                "subscription_activation_state": "processing",
+                "subscription_activation_lease_until": lease_until,
+            }
+        },
+        return_document=True,
+    )
+
+    if not claimed:
+        return False
+
+    try:
+        # Reuse dates already calculated by an earlier attempt.
+        start = parse_dt(claimed.get("subscription_activation_start"))
+        end = parse_dt(claimed.get("subscription_activation_end"))
+
+        if not start or not end:
+            shop = db.shops.find_one({"_id": shop_id}) or {}
+            sub = db.subscriptions.find_one({"shop_id": shop_id}) or {}
+
+            current_expiry = (
+                parse_dt(sub.get("subscription_end"))
+                or parse_dt(sub.get("paid_until"))
+                or parse_dt(shop.get("subscription_end"))
+                or parse_dt(shop.get("paid_until"))
+            )
+
+            renewing_active_period = bool(
+                current_expiry and current_expiry > now
+            )
+
+            if renewing_active_period:
+                start = (
+                    parse_dt(sub.get("subscription_start"))
+                    or parse_dt(shop.get("subscription_start"))
+                    or now
+                )
+                base_date = current_expiry
+            else:
+                start = now
+                base_date = now
+
+            end = base_date + timedelta(days=30)
+
+            # Save the dates before touching the shop/subscription.
+            # Any retry will use these exact same dates.
+            saved = db.payments.update_one(
+                {
+                    "reference": reference,
+                    "subscription_activation_state": "processing",
+                    "subscription_activation_lease_until": lease_until,
+                },
+                {
+                    "$set": {
+                        "subscription_activation_start": start.isoformat(),
+                        "subscription_activation_end": end.isoformat(),
+                    }
+                },
+            )
+
+            if not saved.matched_count:
+                return False
+
+        online = plan == "pos_online"
+
+        db.shops.update_one(
+            {"_id": shop_id},
+            {
+                "$set": {
+                    "subscription_plan": plan,
+                    "subscription_status": "active",
+                    "online_enabled": online,
+                    "is_online_enabled": online,
+                    "subscription_start": start.isoformat(),
+                    "subscription_end": end.isoformat(),
+                    "subscription_last_reference": reference,
+                }
+            },
+        )
+
+        db.subscriptions.update_one(
+            {"shop_id": shop_id},
+            {
+                "$set": {
+                    "shop_id": shop_id,
+                    "plan": plan,
+                    "status": "active",
+                    "is_paid": True,
+                    "payment_reference": reference,
+                    "subscription_start": start.isoformat(),
+                    "subscription_end": end.isoformat(),
+                    "updated_at": now_iso,
+                }
+            },
+            upsert=True,
+        )
+
+        # Mark completion only after both records have been updated.
+        db.payments.update_one(
+            {
+                "reference": reference,
+                "subscription_activation_state": "processing",
+            },
+            {
+                "$set": {
+                    "subscription_activated_at": now_iso,
+                    "subscription_activation_state": "completed",
+                },
+                "$unset": {
+                    "subscription_activation_lease_until": "",
+                },
+            },
+        )
+
+        logger.info(
+            "subscription activated shop=%s plan=%s reference=%s",
+            shop_id,
+            plan,
+            reference,
+        )
+        return True
+
+    except Exception:
+        logger.exception(
+            "subscription activation failed; it can be retried reference=%s",
+            reference,
+        )
+        return False
+
 def paystack_verify(
     reference: str | None = None,
     payload: dict | None = Body(default=None),
@@ -296,12 +468,19 @@ def paystack_verify(
 
     db = get_db()
     record = db.payments.find_one({"reference": ref})
+
     if not record:
         raise HTTPException(status_code=404, detail="Unknown payment reference")
+
     if record.get("provider") != "paystack":
         raise HTTPException(status_code=400, detail="Payment reference is not Paystack")
+
     if record.get("status") in {"success", "failed"}:
-        # Idempotent — return the recorded status
+        activated = False
+
+        if record["status"] == "success":
+            activated = _activate_subscription(record)
+
         return {
             "verified": record["status"] == "success",
             "status": record["status"],
@@ -310,9 +489,11 @@ def paystack_verify(
             "order_id": record.get("order_id"),
             "amount": record.get("amount"),
             "idempotent": True,
+            "subscription_activated": activated,
         }
 
-    status = "failed"
+    status = None
+
     if _paystack_live():
         try:
             resp = httpx.get(
@@ -320,49 +501,97 @@ def paystack_verify(
                 headers={"Authorization": f"Bearer {os.environ['PAYSTACK_SECRET_KEY']}"},
                 timeout=15,
             )
+            resp.raise_for_status()
+
             data = resp.json()
+
+            if not isinstance(data, dict) or not data.get("status"):
+                raise ValueError("Invalid Paystack verification response")
+
             tx = data.get("data") or {}
+
+            if not isinstance(tx, dict):
+                raise ValueError("Invalid Paystack transaction data")
+
             paystack_status = tx.get("status")
-            provider_amount = float(tx.get("amount") or 0) / 100.0
-            provider_currency = tx.get("currency")
-            expected_amount = float(record.get("amount") or 0)
-            expected_currency = record.get("currency") or "KES"
-            if (
-                paystack_status == "success"
-                and round(provider_amount, 2) == round(expected_amount, 2)
-                and provider_currency == expected_currency
-            ):
+
+            if paystack_status == "success":
+                provider_amount = float(tx.get("amount") or 0) / 100.0
+                expected_amount = float(record.get("amount") or 0)
+                provider_currency = tx.get("currency")
+                expected_currency = record.get("currency") or "KES"
+
+                if (
+                    round(provider_amount, 2) != round(expected_amount, 2)
+                    or provider_currency != expected_currency
+                ):
+                    logger.error(
+                        "Paystack amount/currency mismatch reference=%s",
+                        ref,
+                    )
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Payment verification mismatch; payment remains pending",
+                    )
+
                 status = "success"
-            else:
-                logger.warning(
-                    "paystack verify mismatch ref=%s provider_status=%s provider_amount=%s provider_currency=%s expected_amount=%s expected_currency=%s",
-                    ref, paystack_status, provider_amount, provider_currency, expected_amount, expected_currency,
-                )
+
+            elif paystack_status in {"failed", "abandoned"}:
                 status = "failed"
-        except Exception as exc:
-            logger.exception("paystack verify exception: %s", exc)
-            status = "failed"
+
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Payment is not yet confirmed; retry verification later",
+                )
+
+        except HTTPException:
+            raise
+
+        except Exception:
+            logger.exception("Paystack verification error reference=%s", ref)
+            raise HTTPException(
+                status_code=502,
+                detail="Unable to verify payment with Paystack; retry later",
+            )
+
     else:
         if os.getenv("DUKAYKO_DEV", "").strip().lower() in {"1", "true", "yes"}:
-            # Explicit dev-only fallback — references starting with FAIL/fail simulate failure.
             status = "failed" if str(ref).lower().startswith("fail") else "success"
         else:
-            raise HTTPException(status_code=503, detail="Paystack verification is not configured")
+            raise HTTPException(
+                status_code=503,
+                detail="Paystack verification is not configured",
+            )
 
     db.payments.update_one(
-        {"reference": ref},
-        {"$set": {
-            "status": status,
-            "verified_at": _now_iso(),
-            "verified_by": user["_id"] if user else None,
-        }},
+        {"reference": ref, "status": {"$nin": ["success", "failed"]}},
+        {
+            "$set": {
+                "status": status,
+                "verified_at": _now_iso(),
+                "verified_by": user["_id"] if user else None,
+            }
+        },
     )
-    _mark_order_payment((record or {}).get("order_id"), status, "card", "paystack")
 
-    # Subscription activation — safe to call even if payment is not a sub.
+    fresh = db.payments.find_one({"reference": ref})
+
+    if not fresh:
+        raise HTTPException(status_code=404, detail="Payment record not found")
+
+    status = fresh.get("status")
+
+    _mark_order_payment(
+        fresh.get("order_id"),
+        status,
+        "card",
+        "paystack",
+    )
+
     activated = False
+
     if status == "success":
-        fresh = db.payments.find_one({"reference": ref})
         activated = _activate_subscription(fresh)
 
     return {
@@ -370,8 +599,8 @@ def paystack_verify(
         "status": status,
         "reference": ref,
         "provider": "paystack",
-        "order_id": (record or {}).get("order_id"),
-        "amount": (record or {}).get("amount"),
+        "order_id": fresh.get("order_id"),
+        "amount": fresh.get("amount"),
         "idempotent": False,
         "subscription_activated": activated,
     }
@@ -382,13 +611,13 @@ async def paystack_webhook(
     request: Request,
     x_paystack_signature: str | None = Header(default=None, alias="X-Paystack-Signature"),
 ):
-    """Paystack server-to-server webhook with HMAC-SHA512 signature verification."""
+    """Paystack webhook with signature and settlement safeguards."""
     raw = await request.body()
     secret = os.getenv("PAYSTACK_SECRET_KEY", "")
+
     if secret:
         expected = hmac.new(secret.encode(), raw, hashlib.sha512).hexdigest()
         if not x_paystack_signature or not hmac.compare_digest(expected, x_paystack_signature):
-            logger.warning("paystack webhook signature mismatch")
             raise HTTPException(status_code=401, detail="Invalid signature")
 
     try:
@@ -398,53 +627,95 @@ async def paystack_webhook(
 
     event = payload.get("event")
     data = payload.get("data") or {}
-    reference = data.get("reference")
-    logger.info("paystack webhook received event=%s reference=%s", event, reference)
-    if not reference:
-        return {"ok": True}
 
+    if event not in {"charge.success", "charge.failed"}:
+        return {"ok": True, "ignored": "unsupported_event"}
+
+    reference = data.get("reference")
+    if not reference:
+        return {"ok": True, "ignored": "missing_reference"}
+
+    db = get_db()
     record = db.payments.find_one({"reference": reference})
+
     if not record:
-        logger.warning("paystack webhook unknown reference=%s", reference)
         return {"ok": True, "ignored": "unknown_reference"}
 
-    already, record = _idempotent_settle(reference, "success" if event == "charge.success" else "failed")
-    if already:
+    if record.get("provider") != "paystack":
+        return {"ok": True, "ignored": "wrong_provider"}
+
+    current_status = record.get("status")
+
+    if event == "charge.success":
+        try:
+            provider_amount = float(data.get("amount") or 0) / 100.0
+            expected_amount = float(record.get("amount") or 0)
+            provider_currency = data.get("currency")
+            expected_currency = record.get("currency") or "KES"
+            amount_matches = round(provider_amount, 2) == round(expected_amount, 2)
+            currency_matches = provider_currency == expected_currency
+        except (TypeError, ValueError):
+            amount_matches = False
+            currency_matches = False
+
+        if not amount_matches or not currency_matches:
+            logger.error("Paystack amount/currency mismatch reference=%s", reference)
+            return {"ok": True, "ignored": "amount_currency_mismatch"}
+
+    incoming_status = "success" if event == "charge.success" else "failed"
+
+    if current_status in {"success", "failed"} and current_status != incoming_status:
+        logger.warning(
+            "Paystack settlement conflict reference=%s existing=%s incoming=%s",
+            reference, current_status, incoming_status,
+        )
         return {"ok": True, "idempotent": True}
 
-    status = "success" if event == "charge.success" else "failed"
-    db = get_db()
-    db.payments.update_one(
-        {"reference": reference},
-        {"$set": {
-            "status": status,
-            "webhook_event": event,
-            "webhook_at": _now_iso(),
-            "webhook_payload": payload,
-        }},
-    )
-    # If Paystack's metadata has a subscription_plan + shop_id we flip the
-    # shop's plan here. Helper is idempotent and will no-op if already done
-    # by the return-to-site verify call.
-    activated = False
-    if status == "success":
-        # Merge metadata from the webhook so /verify doesn't need to have
-        # been called first.
-        meta = (data.get("metadata") or {}) if isinstance(data.get("metadata"), dict) else {}
-        if meta:
-            merge = {}
-            if meta.get("subscription_plan") and not (record or {}).get("subscription_plan"):
-                merge["subscription_plan"] = meta.get("subscription_plan")
-            if meta.get("shop_id") and not (record or {}).get("shop_id"):
-                merge["shop_id"] = meta.get("shop_id")
-            if meta.get("payment_type") and not (record or {}).get("payment_type"):
-                merge["payment_type"] = meta.get("payment_type")
-            if merge:
-                db.payments.update_one({"reference": reference}, {"$set": merge})
-        fresh = db.payments.find_one({"reference": reference})
-        activated = _activate_subscription(fresh)
-    _mark_order_payment((record or {}).get("order_id"), status, "card", "paystack")
-    return {"ok": True, "subscription_activated": activated}
+    if current_status not in {"success", "failed"}:
+        db.payments.update_one(
+            {
+                "reference": reference,
+                "status": {"$nin": ["success", "failed"]},
+            },
+            {"$set": {
+                "status": incoming_status,
+                "webhook_event": event,
+                "webhook_at": _now_iso(),
+                "webhook_payload": payload,
+            }},
+        )
+
+    fresh = db.payments.find_one({"reference": reference})
+    if not fresh:
+        return {"ok": True, "ignored": "payment_not_found"}
+
+    if fresh.get("status") != "success":
+        _mark_order_payment(fresh.get("order_id"), "failed", "card", "paystack")
+        return {"ok": True, "subscription_activated": False}
+
+    meta = data.get("metadata") or {}
+    if isinstance(meta, dict):
+        merge = {
+            key: meta[key]
+            for key in ("subscription_plan", "shop_id", "payment_type")
+            if meta.get(key) and not fresh.get(key)
+        }
+        if merge:
+            db.payments.update_one(
+                {"reference": reference},
+                {"$set": merge},
+            )
+
+    fresh = db.payments.find_one({"reference": reference})
+    activated = _activate_subscription(fresh)
+
+    _mark_order_payment(fresh.get("order_id"), "success", "card", "paystack")
+
+    return {
+        "ok": True,
+        "subscription_activated": activated,
+        "idempotent": current_status == "success",
+    }
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -529,6 +800,89 @@ def _stk_push(cfg: dict, order_id: str | None, amount: float, phone: str) -> tup
         return checkout_request_id, None
 
 
+
+
+def _claim_mpesa_stk_order(db, order_id: str, retry: bool = False):
+    """Atomically reserve an order for one short-lived M-Pesa STK request."""
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    token = str(uuid.uuid4())
+
+    query = {
+        "_id": order_id,
+        "payment_status": "pending",
+        "status": {"$in": ["pending", "created"]},
+        "inventory_resolution": {"$exists": False},
+        "stock_restored": {"$ne": True},
+        "reservation_committed": {"$ne": True},
+        "$and": [{
+            "$or": [
+                {"mpesa_stk_lock_until": {"$exists": False}},
+                {"mpesa_stk_lock_until": None},
+                {"mpesa_stk_lock_until": {"$lte": now_iso}},
+            ]
+        }],
+    }
+
+    update = {
+        "$set": {
+            "mpesa_stk_lock_token": token,
+            "mpesa_stk_lock_until": (
+                now + timedelta(minutes=2)
+            ).isoformat(),
+        }
+    }
+
+    if retry:
+        query["$and"].extend([
+            {
+                "$or": [
+                    {"mpesa_retry_count": {"$exists": False}},
+                    {"mpesa_retry_count": {"$lt": MPESA_MAX_RETRIES}},
+                ]
+            },
+            {
+                "$or": [
+                    {"last_stk_at": {"$exists": False}},
+                    {"last_stk_at": None},
+                    {
+                        "last_stk_at": {
+                            "$lte": (
+                                now - timedelta(
+                                    seconds=MPESA_RETRY_COOLDOWN_SECS
+                                )
+                            ).isoformat()
+                        }
+                    },
+                ]
+            },
+        ])
+        update["$inc"] = {"mpesa_retry_count": 1}
+
+    result = db.orders.update_one(query, update)
+    if not result.matched_count:
+        return None
+
+    claimed = db.orders.find_one({"_id": order_id})
+    return {
+        "token": token,
+        "retry_count": int((claimed or {}).get("mpesa_retry_count") or 0),
+    }
+
+
+def _release_mpesa_stk_order(db, order_id: str, token: str):
+    """Release only the lock owned by this STK request."""
+    db.orders.update_one(
+        {"_id": order_id, "mpesa_stk_lock_token": token},
+        {
+            "$set": {"last_stk_at": _now_iso()},
+            "$unset": {
+                "mpesa_stk_lock_token": "",
+                "mpesa_stk_lock_until": "",
+            },
+        },
+    )
+
 @router.post("/mpesa/stk-push")
 def mpesa_stk_push(
     payload: dict = Body(...),
@@ -546,6 +900,8 @@ def mpesa_stk_push(
 
     db = get_db()
     order = _get_order_or_none(order_id)
+    if order_id and not order:
+        raise HTTPException(status_code=404, detail="Order not found")
     if order:
         amount = float(order.get("total") or order.get("total_amount") or 0)
         shop_id = order.get("shop_id")
@@ -555,51 +911,59 @@ def mpesa_stk_push(
     shop = db.shops.find_one({"_id": shop_id}) if shop_id else None
     cfg = _mpesa_cfg(shop)
 
-    # If shop lookup succeeded and it has NO config and there's no env
-    # fallback either, fail early with a clear merchant-facing message.
     if shop and not _mpesa_cfg_complete(cfg) and not os.getenv("MPESA_CONSUMER_KEY"):
         raise HTTPException(
             status_code=503,
             detail="Shop has not configured M-Pesa yet. Ask the owner to add their Daraja keys in Shop Settings.",
         )
 
-    checkout_request_id, daraja_response = _stk_push(cfg, order_id, amount, phone)
-
-    record = {
-        "_id": str(uuid.uuid4()),
-        "reference": checkout_request_id,
-        "provider": "mpesa",
-        "amount": float(amount),
-        "currency": "KES",
-        "shop_id": shop_id,
-        "order_id": order_id,
-        "user_id": user["_id"] if user else None,
-        "phone": phone,
-        "status": "pending",
-        "created_at": _now_iso(),
-        "daraja_response": daraja_response,
-        "retry_count": 0,
-    }
-    _persist_payment(record)
+    claim = None
     if order_id:
-        _mark_order_payment(order_id, "pending", "mpesa", "mpesa")
-        # track retry budget on the order
-        db.orders.update_one(
-            {"_id": order_id},
-            {"$setOnInsert": {"mpesa_retry_count": 0}, "$set": {"last_stk_at": _now_iso()}},
-            upsert=False,
+        claim = _claim_mpesa_stk_order(db, order_id)
+        if not claim:
+            latest = db.orders.find_one({"_id": order_id})
+            if latest and latest.get("payment_status") == "success":
+                raise HTTPException(status_code=409, detail="This order is already paid.")
+            raise HTTPException(
+                status_code=409,
+                detail="This order is no longer eligible for M-Pesa payment. Please create a new checkout.",
+            )
+
+    try:
+        checkout_request_id, daraja_response = _stk_push(
+            cfg, order_id, amount, phone
         )
 
-    return {
-        "status": "initiated",
-        "reference": checkout_request_id,
-        "shortcode": cfg["shortcode"],
-        "amount": record["amount"],
-        "phone": phone,
-        "order_id": order_id,
-        "provider": "mpesa",
-        "message": "Check your phone to complete the M-Pesa payment",
-    }
+        record = {
+            "_id": str(uuid.uuid4()),
+            "reference": checkout_request_id,
+            "provider": "mpesa",
+            "amount": float(amount),
+            "currency": "KES",
+            "shop_id": shop_id,
+            "order_id": order_id,
+            "user_id": user["_id"] if user else None,
+            "phone": phone,
+            "status": "pending",
+            "created_at": _now_iso(),
+            "daraja_response": daraja_response,
+            "retry_count": 0,
+        }
+        _persist_payment(record)
+
+        return {
+            "status": "initiated",
+            "reference": checkout_request_id,
+            "shortcode": cfg["shortcode"],
+            "amount": record["amount"],
+            "phone": phone,
+            "order_id": order_id,
+            "provider": "mpesa",
+            "message": "Check your phone to complete the M-Pesa payment",
+        }
+    finally:
+        if claim:
+            _release_mpesa_stk_order(db, order_id, claim["token"])
 
 
 @router.post("/mpesa/retry")
@@ -607,9 +971,7 @@ def mpesa_retry(
     payload: dict = Body(...),
     user=Depends(get_current_user_optional),
 ):
-    """Re-send an STK push for an existing order without creating a new
-    order or touching stock. Enforces a retry limit + cooldown to stop
-    abuse / accidental spam."""
+    """Retry an STK push without reopening or changing an order's payment state."""
     order_id = (payload.get("order_id") or "").strip()
     phone = (payload.get("phone") or payload.get("phone_number") or "").strip()
 
@@ -625,32 +987,11 @@ def mpesa_retry(
     if order.get("payment_status") == "success":
         raise HTTPException(status_code=409, detail="This order is already paid.")
 
-    # Authorise: the phone on the order must match the caller's phone
-    # (phone-based guest auth) — or the caller is the shop owner / admin.
     info = order.get("customer_info") or {}
     order_phone = (info.get("phone") or order.get("phone_number") or "").strip()
     if order_phone and order_phone != phone:
         if not user or user.get("role") not in {"owner", "admin", "partner"}:
             raise HTTPException(status_code=403, detail="Phone does not match this order")
-
-    # Retry budget & cooldown
-    retry_count = int(order.get("mpesa_retry_count") or 0)
-    if retry_count >= MPESA_MAX_RETRIES:
-        raise HTTPException(
-            status_code=429,
-            detail=f"M-Pesa retry limit reached ({MPESA_MAX_RETRIES}). Please start a new checkout.",
-        )
-    last_stk = order.get("last_stk_at")
-    if last_stk:
-        try:
-            last_dt = datetime.fromisoformat(last_stk.replace("Z", "+00:00"))
-            if (datetime.now(timezone.utc) - last_dt).total_seconds() < MPESA_RETRY_COOLDOWN_SECS:
-                raise HTTPException(
-                    status_code=429,
-                    detail="Please wait a few seconds before retrying.",
-                )
-        except ValueError:
-            pass
 
     amount = float(order.get("total") or order.get("total_amount") or 0)
     shop = db.shops.find_one({"_id": order.get("shop_id")}) if order.get("shop_id") else None
@@ -662,76 +1003,115 @@ def mpesa_retry(
             detail="Shop has not configured M-Pesa yet.",
         )
 
-    checkout_request_id, daraja_response = _stk_push(cfg, order_id, amount, phone)
+    claim = _claim_mpesa_stk_order(db, order_id, retry=True)
+    if not claim:
+        latest = db.orders.find_one({"_id": order_id}) or {}
+        if latest.get("payment_status") == "success":
+            raise HTTPException(status_code=409, detail="This order is already paid.")
 
-    _persist_payment({
-        "_id": str(uuid.uuid4()),
-        "reference": checkout_request_id,
-        "provider": "mpesa",
-        "amount": amount,
-        "currency": "KES",
-        "shop_id": order.get("shop_id"),
-        "order_id": order_id,
-        "user_id": user["_id"] if user else None,
-        "phone": phone,
-        "status": "pending",
-        "created_at": _now_iso(),
-        "daraja_response": daraja_response,
-        "is_retry": True,
-        "retry_count": retry_count + 1,
-    })
-    db.orders.update_one(
-        {"_id": order_id},
-        {"$inc": {"mpesa_retry_count": 1}, "$set": {"last_stk_at": _now_iso(), "payment_status": "pending"}},
-    )
+        retry_count = int(latest.get("mpesa_retry_count") or 0)
+        if retry_count >= MPESA_MAX_RETRIES:
+            raise HTTPException(
+                status_code=429,
+                detail=f"M-Pesa retry limit reached ({MPESA_MAX_RETRIES}). Please start a new checkout.",
+            )
 
-    return {
-        "success": True,
-        "reference": checkout_request_id,
-        "retries_left": MPESA_MAX_RETRIES - (retry_count + 1),
-        "message": "New M-Pesa prompt sent. Check your phone.",
-    }
+        last_stk = latest.get("last_stk_at")
+        if last_stk:
+            try:
+                last_dt = datetime.fromisoformat(
+                    str(last_stk).replace("Z", "+00:00")
+                )
+                if last_dt.tzinfo is None:
+                    last_dt = last_dt.replace(tzinfo=timezone.utc)
+                if (
+                    datetime.now(timezone.utc) - last_dt
+                ).total_seconds() < MPESA_RETRY_COOLDOWN_SECS:
+                    raise HTTPException(
+                        status_code=429,
+                        detail="Please wait a few seconds before retrying.",
+                    )
+            except ValueError:
+                pass
+
+        raise HTTPException(
+            status_code=409,
+            detail="This order is no longer eligible for M-Pesa retry.",
+        )
+
+    retry_count = claim["retry_count"]
+
+    try:
+        checkout_request_id, daraja_response = _stk_push(
+            cfg, order_id, amount, phone
+        )
+
+        _persist_payment({
+            "_id": str(uuid.uuid4()),
+            "reference": checkout_request_id,
+            "provider": "mpesa",
+            "amount": amount,
+            "currency": "KES",
+            "shop_id": order.get("shop_id"),
+            "order_id": order_id,
+            "user_id": user["_id"] if user else None,
+            "phone": phone,
+            "status": "pending",
+            "created_at": _now_iso(),
+            "daraja_response": daraja_response,
+            "is_retry": True,
+            "retry_count": retry_count,
+        })
+
+        return {
+            "success": True,
+            "reference": checkout_request_id,
+            "retries_left": MPESA_MAX_RETRIES - retry_count,
+            "message": "New M-Pesa prompt sent. Check your phone.",
+        }
+    finally:
+        _release_mpesa_stk_order(db, order_id, claim["token"])
 
 
 @router.post("/mpesa/callback")
 def mpesa_callback(payload: dict = Body(...)):
-    """Public Daraja callback. Idempotent — safe to retry."""
+    """Process Daraja callbacks once; safely acknowledge duplicates."""
     db = get_db()
     body = payload.get("Body") or {}
     cb = body.get("stkCallback") or {}
     ref = cb.get("CheckoutRequestID")
     result_code = cb.get("ResultCode")
 
-    if not ref:
-        return {"ResultCode": 0, "ResultDesc": "Accepted"}  # always 200 to Daraja
+    if not ref or result_code is None:
+        return {"ResultCode": 0, "ResultDesc": "Accepted"}
 
     status = "success" if result_code == 0 else "failed"
     already, record = _idempotent_settle(ref, status)
+
     if already:
         return {"ResultCode": 0, "ResultDesc": "Accepted (idempotent)"}
 
-    record = db.payments.find_one({"reference": ref}) or record
-    db.payments.update_one(
-        {"reference": ref},
-        {"$set": {
-            "status": status,
-            "result_code": result_code,
-            "result_desc": cb.get("ResultDesc"),
-            "callback_at": _now_iso(),
-            "callback_payload": payload,
-        }},
-        upsert=True,
-    )
-    _mark_order_payment((record or {}).get("order_id"), status, "mpesa", "mpesa")
+    if not record:
+        return {"ResultCode": 0, "ResultDesc": "Accepted (unknown reference)"}
 
-    # 💳 If this STK was a credit-ledger settlement, decrement the balance.
-    if status == "success" and (record or {}).get("payment_type") == "credit_settlement":
-        ledger_id = record.get("credit_id") or record.get("credit_ledger_id")
-        amt = float(record.get("amount") or 0)
-        if ledger_id and amt > 0:
-            # Atomic update — only flip if balance can absorb the amount.
+    try:
+        # Apply the existing order settlement behaviour.
+        _mark_order_payment(record.get("order_id"), status, "mpesa", "mpesa")
+
+        # Credit repayments are applied only once per Daraja reference.
+        if status == "success" and record.get("payment_type") == "credit_settlement":
+            ledger_id = record.get("credit_id") or record.get("credit_ledger_id")
+            amt = float(record.get("amount") or 0)
+
+            if not ledger_id or amt <= 0:
+                raise ValueError(f"Invalid credit settlement payment: {ref}")
+
+            # The reference marker and balance change are one atomic update.
             updated = db.credit_customers.find_one_and_update(
-                {"_id": ledger_id},
+                {
+                    "_id": ledger_id,
+                    "mpesa_payment_references": {"$ne": ref},
+                },
                 [
                     {"$set": {
                         "amount_paid": {"$add": [{"$ifNull": ["$amount_paid", 0]}, amt]},
@@ -753,12 +1133,33 @@ def mpesa_callback(payload: dict = Body(...)):
                             "paid",
                             "open",
                         ]},
+                        "mpesa_payment_references": {
+                            "$concatArrays": [
+                                {"$ifNull": ["$mpesa_payment_references", []]},
+                                [ref],
+                            ]
+                        },
                         "updated_at": _now_iso(),
                     }},
                 ],
                 return_document=True,
             )
-            if updated:
+
+            if not updated:
+                # A previous attempt may have updated the ledger but stopped
+                # before writing history. Check the reference marker first.
+                updated = db.credit_customers.find_one({
+                    "_id": ledger_id,
+                    "mpesa_payment_references": ref,
+                })
+
+            if not updated:
+                raise RuntimeError(
+                    f"Credit ledger missing or settlement not applied: {ledger_id}"
+                )
+
+            history_exists = db.credit_payments_history.find_one({"reference": ref})
+            if not history_exists:
                 db.credit_payments_history.insert_one({
                     "_id": str(uuid.uuid4()),
                     "credit_id": ledger_id,
@@ -770,12 +1171,48 @@ def mpesa_callback(payload: dict = Body(...)):
                     "reference": ref,
                     "created_at": _now_iso(),
                 })
-                logger.info(
-                    "credit ledger=%s reduced by %.2f via stk ref=%s, new_balance=%.2f",
-                    ledger_id, amt, ref, updated.get("balance", 0),
-                )
 
-    logger.info("mpesa callback ref=%s status=%s order=%s", ref, status, (record or {}).get("order_id"))
+            logger.info(
+                "credit ledger=%s settled via M-Pesa ref=%s",
+                ledger_id,
+                ref,
+            )
+
+        # Finalize only after the side effects have completed.
+        finalized = db.payments.update_one(
+            {
+                "reference": ref,
+                "provider": "mpesa",
+                "status": "pending",
+                "mpesa_callback_state": "processing",
+            },
+            {
+                "$set": {
+                    "status": status,
+                    "result_code": result_code,
+                    "result_desc": cb.get("ResultDesc"),
+                    "callback_at": _now_iso(),
+                    "callback_payload": payload,
+                    "mpesa_callback_state": "completed",
+                },
+                "$unset": {"mpesa_callback_lease_until": ""},
+            },
+        )
+
+        if not finalized.matched_count:
+            logger.warning("M-Pesa callback claim lost before finalization: %s", ref)
+
+    except Exception:
+        # Leave the processing lease in place. Daraja retries, or a later
+        # callback after lease expiry, can resume the settlement.
+        logger.exception("M-Pesa settlement failed; retry may recover ref=%s", ref)
+
+    logger.info(
+        "mpesa callback ref=%s status=%s order=%s",
+        ref,
+        status,
+        record.get("order_id"),
+    )
     return {"ResultCode": 0, "ResultDesc": "Accepted"}
 
 

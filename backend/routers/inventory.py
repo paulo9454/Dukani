@@ -13,6 +13,7 @@ import math
 import os
 from contextlib import nullcontext
 from pymongo.errors import PyMongoError
+from backend.services.subscription_service import require_pos
 
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
 
@@ -177,7 +178,28 @@ def link_supplier(
     if not shop_id or not supplier_id:
         raise HTTPException(400, "shop_id and supplier_id required")
 
+    shop = db.shops.find_one({"_id": shop_id})
+    if not shop:
+        raise HTTPException(404, "Shop not found")
+
     assert_shop_access(user, shop_id)
+
+    supplier = db.suppliers.find_one({
+        "_id": supplier_id,
+        "owner_id": shop.get("owner_id"),
+    })
+    if not supplier:
+        raise HTTPException(404, "Supplier not found for this shop owner")
+
+    existing = db.shop_suppliers.find_one({
+        "shop_id": shop_id,
+        "supplier_id": supplier_id,
+    })
+    if existing:
+        return {
+            "message": "Supplier already linked",
+            "link": existing,
+        }
 
     link = {
         "_id": str(uuid.uuid4()),
@@ -192,6 +214,36 @@ def link_supplier(
         "message": "Supplier linked successfully",
         "link": link,
     }
+
+
+@router.get("/shop/{shop_id}/suppliers")
+def list_shop_suppliers(
+    shop_id: str,
+    user=Depends(require_roles("owner", "admin", "partner")),
+):
+    db = get_db()
+    shop = db.shops.find_one({"_id": shop_id})
+    if not shop:
+        raise HTTPException(404, "Shop not found")
+
+    assert_shop_access(user, shop_id)
+
+    links = list(db.shop_suppliers.find({"shop_id": shop_id}))
+    results = []
+
+    for link in links:
+        supplier = db.suppliers.find_one({
+            "_id": link["supplier_id"],
+            "owner_id": shop.get("owner_id"),
+        })
+        if supplier:
+            results.append({
+                **supplier,
+                "shop_link_id": link["_id"],
+                "linked_at": link.get("created_at"),
+            })
+
+    return results
 
 
 # =========================
@@ -244,6 +296,8 @@ def restock_product(
     if supplied_shop_id and supplied_shop_id != product.get("shop_id"):
         raise HTTPException(404, "Product not found")
     assert_shop_access(user, product["shop_id"])
+    if user.get("role") != "admin":
+        require_pos(db, product["shop_id"])
 
     ptype = product.get("product_type") or "standard"
     total_cost = payload.get("total_cost")

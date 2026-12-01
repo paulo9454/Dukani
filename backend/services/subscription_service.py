@@ -1,5 +1,7 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
+
+KENYA_TZ = timezone(timedelta(hours=3), name="EAT")
 
 TRIAL_PLAN = "trial"
 POS_PLAN = "pos"
@@ -58,7 +60,9 @@ def get_subscription(db, shop_id: str):
     paid_active = (
         plan in {POS_PLAN, POS_ONLINE_PLAN}
         and status == "active"
-        and (is_paid or subscription_end is None or subscription_end > now)
+        and is_paid
+        and subscription_end is not None
+        and subscription_end > now
     )
 
     active = bool(trial_active or paid_active)
@@ -71,7 +75,9 @@ def get_subscription(db, shop_id: str):
     days_left = None
     expiry = trial_end if is_trial else subscription_end
     if expiry:
-        days_left = max((expiry.date() - now.date()).days, 0)
+        kenya_today = now.astimezone(KENYA_TZ).date()
+        expiry_date = expiry.astimezone(KENYA_TZ).date()
+        days_left = max((expiry_date - kenya_today).days, 0)
 
     can_use_pos = active and plan in {TRIAL_PLAN, POS_PLAN, POS_ONLINE_PLAN}
     can_use_online = active and plan in {TRIAL_PLAN, POS_ONLINE_PLAN}

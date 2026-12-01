@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from backend.core.deps import require_roles
 from backend.db.mongo import get_db
+from backend.services.subscription_service import require_online
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
 
@@ -62,7 +63,7 @@ def get_online_settings(
 def update_online_settings(
     shop_id: str,
     payload: dict,
-    user=Depends(require_roles("owner", "admin", "partner", "shopkeeper")),
+    user=Depends(require_roles("owner")),
 ):
     db = get_db()
 
@@ -73,6 +74,16 @@ def update_online_settings(
     assert_shop_access(user, shop)
 
     online_enabled = payload.get("online_enabled", False)
+
+    if not isinstance(online_enabled, bool):
+        raise HTTPException(
+            status_code=400,
+            detail="online_enabled must be true or false",
+        )
+
+    if online_enabled:
+        require_online(db, shop_id)
+
     category = payload.get("category")
 
     if online_enabled and not category:
