@@ -208,3 +208,105 @@ img {
   }
   .dk-owner-content { padding: 14px !important; }
 }
+
+/* ==========================================================
+   DUKANI RESPONSIVE OWNER LAYOUT
+   Desktop, tablet and smartphone
+   ========================================================== */
+
+.dk-owner-mobile-header {
+  display: none;
+}
+
+/* Tablet */
+@media (min-width: 769px) and (max-width: 1024px) {
+  .dk-owner-sidebar {
+    width: 190px !important;
+    padding: 14px !important;
+  }
+
+  .dk-owner-content {
+    padding: 16px !important;
+  }
+}
+
+/* Smartphone */
+@media (max-width: 768px) {
+  .dk-owner-shell {
+    display: flex !important;
+    flex-direction: column !important;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .dk-owner-mobile-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    background: #0f172a;
+    color: white;
+  }
+
+  .dk-owner-mobile-header strong {
+    color: white;
+    font-size: 16px;
+  }
+
+  .dk-owner-mobile-header button {
+    background: #1e293b;
+    border: 1px solid #475569;
+    color: white;
+    min-height: 42px;
+    padding: 8px 14px;
+  }
+
+  .dk-owner-sidebar {
+    display: none !important;
+    width: 100% !important;
+    padding: 10px 12px !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 4px !important;
+    overflow: visible !important;
+    white-space: normal !important;
+  }
+
+  .dk-owner-sidebar.is-open {
+    display: flex !important;
+  }
+
+  .dk-owner-sidebar h3 {
+    display: block !important;
+    margin: 4px 8px 10px !important;
+  }
+
+  .dk-owner-sidebar > div {
+    width: 100%;
+    flex-shrink: 1 !important;
+    margin-bottom: 0 !important;
+    min-height: 44px;
+  }
+
+  .dk-owner-content {
+    width: 100%;
+    min-width: 0;
+    padding: 14px !important;
+    overflow-x: auto;
+  }
+}
+
+/* Prevent oversized content from expanding the viewport */
+.dk-owner-content,
+.dk-owner-content > div {
+  min-width: 0;
+}
+
+.dk-owner-content img {
+  max-width: 100%;
+}
+
+.dk-owner-content table {
+  max-width: 100%;
+}

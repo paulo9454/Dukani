@@ -14,6 +14,7 @@ import API from "../../api/client";
 
 function OwnerShell() {
   const [activeTab, setActiveTab] = useState("dashboard");
+  const [menuOpen, setMenuOpen] = useState(false);
   const [shops, setShops] = useState([]);
   const [shopId, setShopId] = useState("");
   const [alerts, setAlerts] = useState([]);
@@ -66,7 +67,10 @@ function OwnerShell() {
   const Tab = ({ id, label, testid }) => (
     <div
       data-testid={testid}
-      onClick={() => setActiveTab(id)}
+      onClick={() => {
+        setActiveTab(id);
+        setMenuOpen(false);
+      }}
       style={tabStyle(id)}
     >
       {label}
@@ -175,8 +179,21 @@ function OwnerShell() {
 
   return (
     <div style={{ display: "flex", minHeight: "calc(100vh - 58px)" }} className="dk-owner-shell">
+      <div className="dk-owner-mobile-header">
+        <strong>🏪 Dukani Owner</strong>
+        <button
+          type="button"
+          aria-expanded={menuOpen}
+          aria-controls="dk-owner-navigation"
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          {menuOpen ? "✕ Close" : "☰ Menu"}
+        </button>
+      </div>
+
       <div
-        className="dk-owner-sidebar"
+        id="dk-owner-navigation"
+        className={`dk-owner-sidebar${menuOpen ? " is-open" : ""}`}
         style={{
           width: 240,
           background: "#0f172a",
