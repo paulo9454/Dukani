@@ -518,11 +518,7 @@ useEffect(() => {
   ))}
 </div>
 
-        <div style={{
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
-  gap: 12
-}}>
+        <div className="dk-pos-product-grid">
   {filteredProducts.map((p, idx) => {
     const isUB =
       p.product_type === "unit_based" &&
@@ -562,7 +558,7 @@ useEffect(() => {
     return (
     <div
       key={p._id}
-      className="dk-card"
+      className="dk-card dk-pos-product-card"
       data-testid={`pos-product-${p._id}`}
       style={{
         background: "#fff",
@@ -575,7 +571,7 @@ useEffect(() => {
       }}
     >
       {/* IMAGE */}
-      <ProductImage product={p} alt={p.name} height={120} />
+      <ProductImage product={p} alt={p.name} height={84} />
 
       {/* TYPE BADGE */}
       {(isUB || isVR) && (
