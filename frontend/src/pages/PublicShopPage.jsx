@@ -395,11 +395,7 @@ export default function PublicShopPage({ slug }) {
           </p>
         ) : (
           <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-              gap: 16,
-            }}
+            className="dk-public-shop-product-grid"
             data-testid="public-shop-products"
           >
             {visibleProducts.map((p) => {
@@ -426,11 +422,11 @@ export default function PublicShopPage({ slug }) {
                 <div
                   key={p._id}
                   data-testid={`public-product-${p._id}`}
-                  className="dk-card"
+                  className="dk-card dk-public-shop-product-card"
                   style={cardStyle}
                 >
                   <div style={{ position: "relative", borderRadius: 8, overflow: "hidden", background: "#f1f5f9" }}>
-                    <ProductImage product={p} alt={p.name} height={160} />
+                    <ProductImage product={p} alt={p.name} height={100} />
                     {!inStock && (
                       <span style={outOfStockBadge}>Out of stock</span>
                     )}
