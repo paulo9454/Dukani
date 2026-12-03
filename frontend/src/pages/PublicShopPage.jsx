@@ -461,32 +461,33 @@ export default function PublicShopPage({ slug }) {
                     </small>
                   )}
 
+                  <div style={{ color: "#15803d", fontWeight: 800, marginTop: 4, fontSize: 16 }}>
+                    {formatKES(displayPrice)}
+                  </div>
+
                   {(isUB || isVR) && (
                     <button
                       type="button"
                       data-testid={`public-choose-option-${p._id}`}
-                      disabled={!inStock && (isUB || isVR)}
+                      disabled={!inStock}
                       onClick={() => setPickerProduct(p)}
                       style={{
                         marginTop: 10,
-                        padding: "9px 12px",
-                        background: inStock ? "#0f766e" : "#cbd5e1",
+                        padding: "10px 12px",
+                        background: inStock ? "#16a34a" : "#cbd5e1",
                         color: "white",
                         border: "none",
                         borderRadius: 8,
                         cursor: inStock ? "pointer" : "not-allowed",
                         width: "100%",
                         fontWeight: 700,
-                        minHeight: 42,
+                        minHeight: 44,
                       }}
                     >
                       {!inStock ? "Sold out" : isUB ? "Choose size" : "Choose option"}
                     </button>
                   )}
 
-                  <div style={{ color: "#15803d", fontWeight: 800, marginTop: 4, fontSize: 16 }}>
-                    {formatKES(displayPrice)}
-                  </div>
                   {!isUB && !isVR && (
                     <button
                       onClick={() => addToCart(p)}
