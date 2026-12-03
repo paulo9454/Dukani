@@ -414,11 +414,16 @@ export default function PublicShopPage({ slug }) {
                 : isVR
                   ? (selectedVariant?.price ?? p.price)
                   : p.price;
-              const inStock = isUB
-                ? Number(p.base_stock_quantity || 0) >= Number(selectedUnit?.quantity || 0)
+              const availableStock = isUB
+                ? Number(p.base_stock_quantity || 0)
                 : isVR
-                  ? Number(selectedVariant?.stock || 0) > 0
-                  : (p.stock ?? 999) > 0;
+                  ? Number(selectedVariant?.stock || 0) -
+                    Number(selectedVariant?.reserved || 0)
+                  : Number(p.stock || 0) - Number(p.reserved || 0);
+
+              const inStock = isUB
+                ? availableStock >= Number(selectedUnit?.quantity || 0)
+                : availableStock > 0;
               return (
                 <div
                   key={p._id}
@@ -438,6 +443,21 @@ export default function PublicShopPage({ slug }) {
                   {p.category && (
                     <small style={{ color: "#475569" }}>
                       {categoryLabel(p.category)}
+                    </small>
+                  )}
+
+                  {!isUB && !isVR && (
+                    <small
+                      style={{
+                        display: "block",
+                        marginTop: 6,
+                        color: availableStock > 0 ? "#64748b" : "#dc2626",
+                        fontWeight: 600,
+                      }}
+                    >
+                      {availableStock > 0
+                        ? `${availableStock} remaining`
+                        : "Out of stock"}
                     </small>
                   )}
 
