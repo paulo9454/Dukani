@@ -16,6 +16,7 @@ export default function PublicShopPage({ slug }) {
   const [error, setError] = useState("");
   const [cart, setCart] = useState([]);
   const [pickerChoice, setPickerChoice] = useState({});
+  const [pickerProduct, setPickerProduct] = useState(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("all");
   const [cartCollapsed, setCartCollapsed] = useState(false);
@@ -440,108 +441,71 @@ export default function PublicShopPage({ slug }) {
                     </small>
                   )}
 
-                  {/* Unit picker (sugar/oil/soap) */}
-                  {isUB && (
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "8px 0 4px" }}>
-                      {p.selling_units.map((u) => {
-                        const active = (selectedUnit?.label) === u.label;
-                        return (
-                          <button
-                            key={u.label}
-                            data-testid={`unit-pick-${p._id}-${u.label}`}
-                            onClick={() =>
-                              setPickerChoice((s) => ({
-                                ...s,
-                                [p._id]: { ...s[p._id], unit_label: u.label },
-                              }))
-                            }
-                            style={{
-                              padding: "4px 10px",
-                              fontSize: 12,
-                              fontWeight: 700,
-                              border: active ? "2px solid #0f766e" : "1px solid #cbd5e1",
-                              background: active ? "#ccfbf1" : "#fff",
-                              color: "#0f172a",
-                              borderRadius: 999,
-                              cursor: "pointer",
-                            }}
-                          >
-                            {u.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Variant picker (sizes/types) */}
-                  {isVR && (
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "8px 0 4px" }}>
-                      {p.variants.map((v) => {
-                        const active = (selectedVariant?.name) === v.name;
-                        const out = Number(v.stock || 0) <= 0;
-                        return (
-                          <button
-                            key={v.name}
-                            data-testid={`variant-pick-${p._id}-${v.name}`}
-                            disabled={out}
-                            onClick={() =>
-                              setPickerChoice((s) => ({
-                                ...s,
-                                [p._id]: { ...s[p._id], variant_name: v.name },
-                              }))
-                            }
-                            style={{
-                              padding: "4px 10px",
-                              fontSize: 12,
-                              fontWeight: 700,
-                              border: active ? "2px solid #0f766e" : "1px solid #cbd5e1",
-                              background: active ? "#ccfbf1" : out ? "#f1f5f9" : "#fff",
-                              color: out ? "#94a3b8" : "#0f172a",
-                              borderRadius: 999,
-                              textDecoration: out ? "line-through" : "none",
-                              cursor: out ? "not-allowed" : "pointer",
-                            }}
-                          >
-                            {v.name}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  {(isUB || isVR) && (
+                    <button
+                      type="button"
+                      data-testid={`public-choose-option-${p._id}`}
+                      disabled={!inStock && (isUB || isVR)}
+                      onClick={() => setPickerProduct(p)}
+                      style={{
+                        marginTop: 10,
+                        padding: "9px 12px",
+                        background: inStock ? "#0f766e" : "#cbd5e1",
+                        color: "white",
+                        border: "none",
+                        borderRadius: 8,
+                        cursor: inStock ? "pointer" : "not-allowed",
+                        width: "100%",
+                        fontWeight: 700,
+                        minHeight: 42,
+                      }}
+                    >
+                      {!inStock ? "Sold out" : isUB ? "Choose size" : "Choose option"}
+                    </button>
                   )}
 
                   <div style={{ color: "#15803d", fontWeight: 800, marginTop: 4, fontSize: 16 }}>
                     {formatKES(displayPrice)}
                   </div>
-                  <button
-                    onClick={() =>
-                      addToCart(p, {
-                        unit_label: isUB ? selectedUnit?.label : undefined,
-                        variant_name: isVR ? selectedVariant?.name : undefined,
-                      })
-                    }
-                    disabled={!inStock}
-                    data-testid={`public-add-to-cart-${p._id}`}
-                    style={{
-                      marginTop: 10,
-                      padding: "10px 12px",
-                      background: inStock ? "#16a34a" : "#cbd5e1",
-                      color: "white",
-                      border: "none",
-                      borderRadius: 8,
-                      cursor: inStock ? "pointer" : "not-allowed",
-                      width: "100%",
-                      fontWeight: 700,
-                      minHeight: 44,
-                    }}
-                  >
-                    {inStock ? "Add to cart" : "Sold out"}
-                  </button>
+                  {!isUB && !isVR && (
+                    <button
+                      onClick={() => addToCart(p)}
+                      disabled={!inStock}
+                      data-testid={`public-add-to-cart-${p._id}`}
+                      style={{
+                        marginTop: 10,
+                        padding: "10px 12px",
+                        background: inStock ? "#16a34a" : "#cbd5e1",
+                        color: "white",
+                        border: "none",
+                        borderRadius: 8,
+                        cursor: inStock ? "pointer" : "not-allowed",
+                        width: "100%",
+                        fontWeight: 700,
+                        minHeight: 44,
+                      }}
+                    >
+                      {inStock ? "Add to cart" : "Sold out"}
+                    </button>
+                  )}
                 </div>
               );
             })}
           </div>
         )}
       </div>
+
+      {pickerProduct && (
+        <PublicProductPickerModal
+          product={pickerProduct}
+          onClose={() => setPickerProduct(null)}
+          onPick={(choice) => {
+            addToCart(pickerProduct, choice);
+            setPickerProduct(null);
+          }}
+          formatKES={formatKES}
+        />
+      )}
 
       {/* FOOTER — credits owner + Dukayko branding */}
       <footer style={footerStyle}>
@@ -875,3 +839,138 @@ const pillStyle = (active) => ({
   cursor: "pointer",
   fontSize: 13,
 });
+
+
+function PublicProductPickerModal({ product, onClose, onPick, formatKES }) {
+  const isUB =
+    product.product_type === "unit_based" &&
+    (product.selling_units || []).length > 0;
+
+  const isVR =
+    product.product_type === "variant" &&
+    (product.variants || []).length > 0;
+
+  const options = isUB
+    ? (product.selling_units || []).map((u) => ({
+        key: u.label,
+        title: u.label,
+        subtitle: `${u.quantity} ${u.unit || product.base_unit}`,
+        price: Number(u.price || 0),
+        available:
+          Number(product.base_stock_quantity || 0) >= Number(u.quantity || 0),
+        choice: { unit_label: u.label },
+      }))
+    : isVR
+      ? (product.variants || []).map((v) => ({
+          key: v.name,
+          title: v.name,
+          subtitle: `${Number(v.stock || 0)} in stock`,
+          price: Number(v.price || product.price || 0),
+          available: Number(v.stock || 0) > 0,
+          choice: { variant_name: v.name },
+        }))
+      : [];
+
+  return (
+    <div
+      data-testid="public-product-picker-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(15,23,42,0.55)",
+        display: "flex",
+        justifyContent: "center",
+        alignItems: "center",
+        padding: 16,
+        zIndex: 1100,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Choose ${isUB ? "size" : String(product.variant_label || "option").toLowerCase()}`}
+        style={{
+          background: "#fff",
+          width: "min(420px, 100%)",
+          maxHeight: "85vh",
+          overflowY: "auto",
+          borderRadius: 14,
+          padding: 18,
+          boxShadow: "0 20px 50px rgba(0,0,0,0.25)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: 12,
+          }}
+        >
+          <h3 style={{ margin: 0, color: "#0f172a" }}>
+            Choose {isUB ? "size" : String(product.variant_label || "option").toLowerCase()}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            data-testid="public-picker-close"
+            aria-label="Close product options"
+            style={{
+              background: "transparent",
+              border: "none",
+              fontSize: 24,
+              cursor: "pointer",
+              color: "#475569",
+            }}
+          >
+            ×
+          </button>
+        </div>
+
+        <div style={{ marginBottom: 12 }}>
+          <b style={{ color: "#0f172a", fontSize: 16 }}>{product.name}</b>
+        </div>
+
+        <div style={{ display: "grid", gap: 8 }}>
+          {options.map((o) => (
+            <button
+              type="button"
+              key={o.key}
+              data-testid={`public-picker-option-${o.key}`}
+              disabled={!o.available}
+              onClick={() => o.available && onPick(o.choice)}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                padding: "12px 14px",
+                background: o.available ? "#f8fafc" : "#f1f5f9",
+                border: "1px solid #e2e8f0",
+                borderRadius: 10,
+                cursor: o.available ? "pointer" : "not-allowed",
+                opacity: o.available ? 1 : 0.6,
+                textAlign: "left",
+              }}
+            >
+              <span>
+                <span style={{ display: "block", fontWeight: 700, color: "#0f172a", fontSize: 15 }}>
+                  {o.title}
+                </span>
+                <span style={{ display: "block", fontSize: 12, color: "#475569", marginTop: 2 }}>
+                  {o.subtitle}{!o.available && " · Sold out"}
+                </span>
+              </span>
+              <span style={{ fontWeight: 800, color: "#16a34a", fontSize: 15, whiteSpace: "nowrap" }}>
+                {formatKES(o.price)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
