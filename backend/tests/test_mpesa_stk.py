@@ -22,7 +22,10 @@ def stk_db(monkeypatch):
 
     def fake_stk(cfg, order_id, amount, phone):
         calls.append((order_id, amount, phone))
-        return "TEST-STK-REFERENCE", {"ResponseCode": "0"}
+        return "TEST-STK-REFERENCE", {
+            "ResponseCode": "0",
+            "CheckoutRequestID": "TEST-STK-REFERENCE",
+        }
 
     monkeypatch.setattr(payments, "_stk_push", fake_stk)
 
@@ -165,3 +168,57 @@ def test_concurrent_retry_claim_cannot_increment_twice(stk_db):
 
     order = db.orders.find_one({"_id": "order-stk-001"})
     assert order["mpesa_retry_count"] == 1
+
+def test_initial_stk_rejects_unconfirmed_daraja_response(stk_db, monkeypatch):
+    db, _ = stk_db
+    add_pending_order(db)
+
+    monkeypatch.setattr(
+        payments,
+        "_stk_push",
+        lambda cfg, order_id, amount, phone: ("PLACEHOLDER-REFERENCE", None),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        payments.mpesa_stk_push(
+            {"order_id": "order-stk-001", "phone": "254712345678"},
+            user=None,
+        )
+
+    assert exc.value.status_code == 502
+    assert db.payments.count_documents({"order_id": "order-stk-001"}) == 0
+
+    order = db.orders.find_one({"_id": "order-stk-001"})
+    assert order["payment_status"] == "pending"
+    assert order["stock_restored"] is False
+    assert order["reservation_committed"] is False
+    assert "mpesa_stk_lock_token" not in order
+    assert "mpesa_stk_lock_until" not in order
+
+
+def test_retry_rejects_unconfirmed_daraja_response(stk_db, monkeypatch):
+    db, _ = stk_db
+    add_pending_order(db)
+
+    monkeypatch.setattr(
+        payments,
+        "_stk_push",
+        lambda cfg, order_id, amount, phone: ("PLACEHOLDER-REFERENCE", None),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        payments.mpesa_retry(
+            {"order_id": "order-stk-001", "phone": "254712345678"},
+            user=None,
+        )
+
+    assert exc.value.status_code == 502
+    assert db.payments.count_documents({"order_id": "order-stk-001"}) == 0
+
+    order = db.orders.find_one({"_id": "order-stk-001"})
+    assert order["payment_status"] == "pending"
+    assert order["stock_restored"] is False
+    assert order["reservation_committed"] is False
+    assert order["mpesa_retry_count"] == 1
+    assert "mpesa_stk_lock_token" not in order
+    assert "mpesa_stk_lock_until" not in order

@@ -802,3 +802,56 @@ def test_damaged_stock_deducts_only_selected_variant_and_records_loss(
     assert damage["qty"] == 3
     assert damage["loss_value"] == 270
     assert damage["reason"] == "Torn"
+
+# ─────────────────────────────────────────────────────────────
+# INVENTORY RESERVATION REGRESSION TESTS
+# ─────────────────────────────────────────────────────────────
+
+def test_cash_sale_clears_reserved_counter(client, owner_token, shop_id):
+    pid = _create(
+        client, owner_token,
+        shop_id=shop_id, name="Cash Reservation Test",
+        price=50, stock=5,
+    ).json()["_id"]
+
+    res = _checkout(client, owner_token, shop_id, [
+        {"product_id": pid, "qty": 2},
+    ])
+
+    assert res.status_code == 200, res.text
+
+    product = get_db().products.find_one({"_id": pid})
+    assert product["stock"] == 3
+    assert product.get("reserved", 0) == 0
+
+
+def test_failed_checkout_restores_earlier_item_reservation(
+    client, owner_token, shop_id
+):
+    first_id = _create(
+        client, owner_token,
+        shop_id=shop_id, name="First Rollback Test",
+        price=50, stock=5,
+    ).json()["_id"]
+
+    second_id = _create(
+        client, owner_token,
+        shop_id=shop_id, name="Second Rollback Test",
+        price=60, stock=1,
+    ).json()["_id"]
+
+    res = _checkout(client, owner_token, shop_id, [
+        {"product_id": first_id, "qty": 2},
+        {"product_id": second_id, "qty": 2},
+    ])
+
+    assert res.status_code == 400, res.text
+
+    first = get_db().products.find_one({"_id": first_id})
+    second = get_db().products.find_one({"_id": second_id})
+
+    assert first["stock"] == 5
+    assert first.get("reserved", 0) == 0
+
+    assert second["stock"] == 1
+    assert second.get("reserved", 0) == 0

@@ -24,10 +24,12 @@ def add_old_order(db, **overrides):
         "_id": "order-001",
         "shop_id": "shop-001",
         "payment_status": "pending",
+        "payment_method": "mpesa",
         "status": "pending",
         "created_at": (
             datetime.now(timezone.utc) - timedelta(hours=2)
         ).isoformat(),
+        "stock_reserved": True,
         "stock_restored": False,
         "reservation_committed": False,
         "items": [
@@ -151,3 +153,33 @@ def test_recent_stk_request_prevents_old_order_expiry(cleanup_db):
     order = db.orders.find_one({"_id": "order-001"})
     assert order["payment_status"] == "pending"
     assert order["status"] == "pending"
+
+
+def test_cash_order_never_expires(cleanup_db):
+    db = cleanup_db
+    add_old_order(db, payment_method="cash")
+
+    assert order_cleanup.expire_stale_pending_orders() == 0
+
+    order = db.orders.find_one({"_id": "order-001"})
+    assert order["payment_status"] == "pending"
+    assert order["status"] == "pending"
+    assert order["stock_restored"] is False
+
+
+def test_legacy_order_without_payment_method_is_not_expired(cleanup_db):
+    db = cleanup_db
+    add_old_order(db, payment_method=None)
+
+    # Simulate a legacy document where the field does not exist.
+    db.orders.update_one(
+        {"_id": "order-001"},
+        {"$unset": {"payment_method": ""}},
+    )
+
+    assert order_cleanup.expire_stale_pending_orders() == 0
+
+    order = db.orders.find_one({"_id": "order-001"})
+    assert order["payment_status"] == "pending"
+    assert order["status"] == "pending"
+    assert order["stock_restored"] is False

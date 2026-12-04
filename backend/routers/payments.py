@@ -801,6 +801,34 @@ def _stk_push(cfg: dict, order_id: str | None, amount: float, phone: str) -> tup
 
 
 
+def _require_accepted_stk_response(
+    checkout_request_id: str,
+    daraja_response: dict | None,
+) -> str:
+    """Reject STK attempts unless Daraja explicitly accepts the request."""
+    if not isinstance(daraja_response, dict):
+        raise HTTPException(
+            status_code=502,
+            detail="Safaricom did not confirm the M-Pesa request. Please try again.",
+        )
+
+    response_code = str(daraja_response.get("ResponseCode", "")).strip()
+    daraja_id = str(daraja_response.get("CheckoutRequestID") or "").strip()
+
+    if response_code != "0" or not daraja_id or daraja_id != checkout_request_id:
+        reason = (
+            daraja_response.get("ResponseDescription")
+            or daraja_response.get("errorMessage")
+            or "Safaricom rejected or did not confirm the request."
+        )
+        raise HTTPException(
+            status_code=502,
+            detail=f"M-Pesa request was not accepted: {reason}",
+        )
+
+    return daraja_id
+
+
 
 def _claim_mpesa_stk_order(db, order_id: str, retry: bool = False):
     """Atomically reserve an order for one short-lived M-Pesa STK request."""
@@ -933,6 +961,9 @@ def mpesa_stk_push(
         checkout_request_id, daraja_response = _stk_push(
             cfg, order_id, amount, phone
         )
+        checkout_request_id = _require_accepted_stk_response(
+            checkout_request_id, daraja_response
+        )
 
         record = {
             "_id": str(uuid.uuid4()),
@@ -1044,6 +1075,9 @@ def mpesa_retry(
     try:
         checkout_request_id, daraja_response = _stk_push(
             cfg, order_id, amount, phone
+        )
+        checkout_request_id = _require_accepted_stk_response(
+            checkout_request_id, daraja_response
         )
 
         _persist_payment({

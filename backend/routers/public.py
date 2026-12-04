@@ -68,6 +68,61 @@ def _public_shop_view(shop: dict, slug: str) -> dict:
 
 
 # =========================
+# PUBLIC PRODUCT SERIALIZER
+# =========================
+def _public_product_view(product: dict) -> dict:
+    """Return only fields required by customers in the public marketplace."""
+    allowed_fields = (
+        "_id",
+        "name",
+        "description",
+        "category",
+        "price",
+        "image",
+        "image_url",
+        "images",
+        "product_type",
+        "variant_label",
+        "base_unit",
+        "base_stock_quantity",
+        "stock",
+        "unit_type",
+        "selling_units",
+        "variants",
+    )
+
+    public_product = {
+        field: product[field]
+        for field in allowed_fields
+        if field in product
+    }
+
+    if isinstance(public_product.get("selling_units"), list):
+        public_product["selling_units"] = [
+            {
+                key: unit[key]
+                for key in ("label", "quantity", "unit", "price")
+                if key in unit
+            }
+            for unit in public_product["selling_units"]
+            if isinstance(unit, dict)
+        ]
+
+    if isinstance(public_product.get("variants"), list):
+        public_product["variants"] = [
+            {
+                key: variant[key]
+                for key in ("name", "price", "stock")
+                if key in variant
+            }
+            for variant in public_product["variants"]
+            if isinstance(variant, dict)
+        ]
+
+    return public_product
+
+
+# =========================
 # HOME
 # =========================
 @router.get("/home")
@@ -134,7 +189,11 @@ def public_products(
             {"_id": 1},
         )
     }
-    return [p for p in products if p.get("shop_id") in eligible_ids]
+    return [
+        _public_product_view(p)
+        for p in products
+        if p.get("shop_id") in eligible_ids
+    ]
 
 
 # =========================
@@ -189,8 +248,9 @@ def public_shop_products(
     total = db.products.count_documents(filters)
     skip = (page - 1) * limit
     items = list(db.products.find(filters).skip(skip).limit(limit))
+    public_items = [_public_product_view(item) for item in items]
     return {
-        "items": items,
+        "items": public_items,
         "page": page,
         "limit": limit,
         "total": total,

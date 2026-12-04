@@ -35,6 +35,7 @@ def expire_stale_pending_orders(minutes: int = 30) -> int:
         "$or": [
             {
                 "payment_status": "pending",
+                "payment_method": "mpesa",
                 "status": {"$in": ["pending", "created"]},
                 "inventory_resolution": {"$exists": False},
             },
@@ -51,6 +52,7 @@ def expire_stale_pending_orders(minutes: int = 30) -> int:
         "created_at": 1,
         "last_stk_at": 1,
         "payment_status": 1,
+        "payment_method": 1,
     }))
 
     for order in candidates:
@@ -67,6 +69,7 @@ def expire_stale_pending_orders(minutes: int = 30) -> int:
                 {
                     "_id": order_id,
                     "payment_status": "pending",
+                    "payment_method": "mpesa",
                     "status": {"$in": ["pending", "created"]},
                     "inventory_resolution": {"$exists": False},
                     "reservation_committed": {"$ne": True},

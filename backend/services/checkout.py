@@ -5,6 +5,7 @@ from backend.services.customer_accounts import apply_credit_sale_to_account
 from backend.services.receipt import build_receipt
 from backend.services.audit import audit_log
 from backend.services.subscription_service import get_subscription
+from backend.services.inventory import commit_order_reservation
 from datetime import datetime, timezone
 import uuid
 
@@ -205,6 +206,72 @@ def reserve_stock(db, product_id: str, shop_id: str, item: dict | int):
     raise HTTPException(400, f"Unknown product_type {ptype!r}")
 
 
+def rollback_stock_reservations(db, shop_id: str, reservations: list):
+    """Release reservations made by a checkout that was not saved.
+
+    Process in reverse order. Each entry is the result returned by
+    reserve_stock(), so standard, unit-based and variant products
+    can be reversed using their original reservation details.
+    """
+    errors = []
+
+    for reservation in reversed(reservations):
+        try:
+            product = reservation["product"]
+            product_id = product["_id"]
+            qty = int(reservation["qty"])
+
+            if reservation.get("unit_label"):
+                amount = float(reservation["unit_quantity"]) * qty
+                result = db.products.update_one(
+                    {"_id": product_id, "shop_id": shop_id},
+                    {
+                        "$inc": {
+                            "base_stock_quantity": amount,
+                            "reserved_base": -amount,
+                        }
+                    },
+                )
+
+            elif reservation.get("variant_name"):
+                result = db.products.update_one(
+                    {
+                        "_id": product_id,
+                        "shop_id": shop_id,
+                        "variants.name": reservation["variant_name"],
+                    },
+                    {
+                        "$inc": {
+                            "variants.$.stock": qty,
+                            "variants.$.reserved": -qty,
+                        }
+                    },
+                )
+
+            else:
+                result = db.products.update_one(
+                    {"_id": product_id, "shop_id": shop_id},
+                    {
+                        "$inc": {
+                            "stock": qty,
+                            "reserved": -qty,
+                        }
+                    },
+                )
+
+            if not result.matched_count:
+                errors.append(str(product_id))
+
+        except Exception as exc:
+            errors.append(str(exc))
+
+    if errors:
+        raise RuntimeError(
+            "Some checkout stock reservations could not be restored: "
+            + "; ".join(errors)
+        )
+
+
 # =========================
 # CUSTOMER CHECKOUT
 # =========================
@@ -233,30 +300,40 @@ def checkout_customer(
     total = 0
     items = []
 
-    for i in cart["items"]:
-        res = reserve_stock(db, i["product_id"], shop_id, i)
-        product = res["product"]
-        price = res["unit_price"]
-        qty_i = res["qty"]
-        subtotal = price * qty_i
-        total += subtotal
+    reservations = []
+    try:
+        for i in cart["items"]:
+            res = reserve_stock(db, i["product_id"], shop_id, i)
+            reservations.append(res)
+            product = res["product"]
+            price = res["unit_price"]
+            qty_i = res["qty"]
+            subtotal = price * qty_i
+            total += subtotal
 
-        line = {
-            "product_id": product["_id"],
-            "name": product.get("name"),
-            "qty": qty_i,
-            "price": price,
-            "subtotal": subtotal,
-        }
-        if "unit_label" in res:
-            line["unit_label"] = res["unit_label"]
-            line["unit_quantity"] = res["unit_quantity"]
-        if "variant_name" in res:
-            line["variant_name"] = res["variant_name"]
-        items.append(line)
+            line = {
+                "product_id": product["_id"],
+                "name": product.get("name"),
+                "qty": qty_i,
+                "price": price,
+                "subtotal": subtotal,
+            }
+            if "unit_label" in res:
+                line["unit_label"] = res["unit_label"]
+                line["unit_quantity"] = res["unit_quantity"]
+            if "variant_name" in res:
+                line["variant_name"] = res["variant_name"]
+            items.append(line)
 
-    verification = verify_payment(payment_method, total, payment_meta)
-    payment_status = verification["status"]
+        verification = verify_payment(payment_method, total, payment_meta)
+        payment_status = verification["status"]
+    except Exception:
+        try:
+            rollback_stock_reservations(db, shop_id, reservations)
+        except Exception as rollback_error:
+            raise RuntimeError("Customer checkout failed and stock rollback also failed.") from rollback_error
+        raise
+
     status = "paid" if payment_status == "confirmed" else "created"
 
     order_id = str(uuid.uuid4())
@@ -269,11 +346,16 @@ def checkout_customer(
         "total": round2(total),
         "status": status,
         "payment_status": payment_status,
+        "stock_reserved": True,
+        "stock_restored": False,
+        "reservation_committed": False,
         "payment_method": payment_method,
         "created_at": now(),
     }
 
     db.orders.insert_one(order)
+    if payment_status == "confirmed":
+        commit_order_reservation(order_id)
     remember_idempotency(scope, idempotency_key, order_id)
 
     shop = db.shops.find_one({"_id": shop_id})
@@ -321,97 +403,107 @@ def checkout_pos(
     total_profit = 0
     order_items = []
 
-    for i in items:
-        res = reserve_stock(db, i["product_id"], shop_id, i)
-        product = res["product"]
-        qty = res["qty"]
-        price_mode = i.get("price_mode", "retail")
-        unit_label = res.get("unit_label")
-        variant_name = res.get("variant_name")
+    reservations = []
+    try:
+        for i in items:
+            res = reserve_stock(db, i["product_id"], shop_id, i)
+            reservations.append(res)
+            product = res["product"]
+            qty = res["qty"]
+            price_mode = i.get("price_mode", "retail")
+            unit_label = res.get("unit_label")
+            variant_name = res.get("variant_name")
 
-        if variant_name:
-            buying_price = float(
-                (res.get("variant") or {}).get(
-                    "buying_price",
-                    product.get("buying_price", 0),
+            if variant_name:
+                buying_price = float(
+                    (res.get("variant") or {}).get(
+                        "buying_price",
+                        product.get("buying_price", 0),
+                    )
                 )
-            )
-        else:
-            buying_price = float(product.get("buying_price", 0))
+            else:
+                buying_price = float(product.get("buying_price", 0))
 
-        unit_quantity = float(res.get("unit_quantity") or 0)
-        if unit_label and unit_quantity > 0:
-            base_unit = product.get("base_unit")
-            normalized_unit_qty = _normalize_amount(unit_quantity, base_unit)
-            cost_total = buying_price * ((normalized_unit_qty * qty) / 1000.0)
-        else:
-            cost_total = buying_price * qty
+            unit_quantity = float(res.get("unit_quantity") or 0)
+            if unit_label and unit_quantity > 0:
+                base_unit = product.get("base_unit")
+                normalized_unit_qty = _normalize_amount(unit_quantity, base_unit)
+                cost_total = buying_price * ((normalized_unit_qty * qty) / 1000.0)
+            else:
+                cost_total = buying_price * qty
 
-        if unit_label or variant_name:
-            # For unit-based & variant products the resolved unit_price
-            # already accounts for the chosen size — wholesale toggle
-            # doesn't apply to those (yet).
-            selling_price = res["unit_price"]
-        elif price_mode == "wholesale":
-            selling_price = float(product.get("wholesale_price", product.get("price", 0)))
-        else:
-            selling_price = float(product.get("price", 0))
+            if unit_label or variant_name:
+                # For unit-based & variant products the resolved unit_price
+                # already accounts for the chosen size — wholesale toggle
+                # doesn't apply to those (yet).
+                selling_price = res["unit_price"]
+            elif price_mode == "wholesale":
+                selling_price = float(product.get("wholesale_price", product.get("price", 0)))
+            else:
+                selling_price = float(product.get("price", 0))
 
-        subtotal = selling_price * qty
-        profit = subtotal - cost_total
+            subtotal = selling_price * qty
+            profit = subtotal - cost_total
 
-        total_base += subtotal
-        total_profit += profit
+            total_base += subtotal
+            total_profit += profit
 
-        # Re-read product for low-stock notification context.
-        updated_product = db.products.find_one({"_id": product["_id"]})
-        ptype = product.get("product_type") or "standard"
-        if ptype == "standard":
-            stock_left = updated_product.get("stock", 0)
-        elif ptype == "unit_based":
-            stock_left = updated_product.get("base_stock_quantity", 0)
-        else:  # variant
-            stock_left = next(
-                (v.get("stock", 0) for v in (updated_product.get("variants") or [])
-                 if v.get("name") == variant_name),
-                0,
-            )
-        threshold = product.get("low_stock_threshold", 5)
+            # Re-read product for low-stock notification context.
+            updated_product = db.products.find_one({"_id": product["_id"]})
+            ptype = product.get("product_type") or "standard"
+            if ptype == "standard":
+                stock_left = updated_product.get("stock", 0)
+            elif ptype == "unit_based":
+                stock_left = updated_product.get("base_stock_quantity", 0)
+            else:  # variant
+                stock_left = next(
+                    (v.get("stock", 0) for v in (updated_product.get("variants") or [])
+                     if v.get("name") == variant_name),
+                    0,
+                )
+            threshold = product.get("low_stock_threshold", 5)
 
-        if stock_left <= threshold:
-            db.notifications.insert_one({
-                "_id": str(uuid.uuid4()),
-                "type": "LOW_STOCK",
-                "shop_id": shop_id,
+            if stock_left <= threshold:
+                db.notifications.insert_one({
+                    "_id": str(uuid.uuid4()),
+                    "type": "LOW_STOCK",
+                    "shop_id": shop_id,
+                    "product_id": product["_id"],
+                    "message": f"{product.get('name')}{' ('+variant_name+')' if variant_name else ''} low stock",
+                    "read": False,
+                    "created_at": now(),
+                })
+
+            line = {
                 "product_id": product["_id"],
-                "message": f"{product.get('name')}{' ('+variant_name+')' if variant_name else ''} low stock",
-                "read": False,
-                "created_at": now(),
-            })
+                "name": product.get("name"),
+                "qty": qty,
+                "unit_type": product.get("unit_type", "piece"),
+                "buying_price": buying_price,
+                "selling_price": selling_price,
+                "price_mode": price_mode,
+                "subtotal": subtotal,
+                "profit": profit,
+            }
+            if unit_label:
+                line["unit_label"] = unit_label
+                line["unit_quantity"] = res.get("unit_quantity")
+            if variant_name:
+                line["variant_name"] = variant_name
+            order_items.append(line)
 
-        line = {
-            "product_id": product["_id"],
-            "name": product.get("name"),
-            "qty": qty,
-            "unit_type": product.get("unit_type", "piece"),
-            "buying_price": buying_price,
-            "selling_price": selling_price,
-            "price_mode": price_mode,
-            "subtotal": subtotal,
-            "profit": profit,
-        }
-        if unit_label:
-            line["unit_label"] = unit_label
-            line["unit_quantity"] = res.get("unit_quantity")
-        if variant_name:
-            line["variant_name"] = variant_name
-        order_items.append(line)
+        tax = (tax_percent / 100) * total_base
+        total = max(total_base + tax - discount, 0)
 
-    tax = (tax_percent / 100) * total_base
-    total = max(total_base + tax - discount, 0)
+        verification = verify_payment(payment_method, total, payment_meta)
+        payment_status = verification["status"]
+    except Exception:
+        try:
+            rollback_stock_reservations(db, shop_id, reservations)
+        except Exception as rollback_error:
+            raise RuntimeError("POS checkout failed and stock rollback also failed.") from rollback_error
+        raise
 
-    verification = verify_payment(payment_method, total, payment_meta)
-    payment_status = verification["status"]
     status = "paid" if payment_status == "confirmed" else "created"
 
     order_id = str(uuid.uuid4())
@@ -427,6 +519,9 @@ def checkout_pos(
         "profit": round2(total_profit),
         "status": status,
         "payment_status": payment_status,
+        "stock_reserved": True,
+        "stock_restored": False,
+        "reservation_committed": False,
         "payment_method": payment_method,
         "created_by": operator["_id"],
         "created_at": now(),
@@ -434,6 +529,8 @@ def checkout_pos(
     }
 
     db.orders.insert_one(order)
+    if payment_status == "confirmed":
+        commit_order_reservation(order_id)
 
     customer_account_result = None
     if payment_method == "credit":

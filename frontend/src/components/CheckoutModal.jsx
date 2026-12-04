@@ -29,6 +29,7 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
 
   // Live polling / retry state (M-Pesa STK only)
   const [paymentState, setPaymentState] = useState("idle"); // idle|waiting|success|failed|timeout
+  const [stkInitiationFailed, setStkInitiationFailed] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [retryLoading, setRetryLoading] = useState(false);
   const [retryError, setRetryError] = useState("");
@@ -105,6 +106,7 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
 
       const orderRes = await API.post("/api/orders/create", {
         shop_slug: slug,
+        payment_method: method,
         customer_info: { name: name || "Customer", phone: clean },
         items: cart.map((c) => ({
           product_id: c._id,
@@ -116,12 +118,24 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
       const orderId = orderRes.data.order_id;
       const receiptNumber = orderRes.data.receipt_number;
 
+      // The order now exists and stock has been reserved. Clear the cart
+      // immediately, even if the payment prompt cannot be initiated.
+      onSuccess?.(orderId);
+
       let payRes = null;
+      let stkError = "";
+
       if (method === "mpesa") {
-        payRes = await API.post("/api/payments/mpesa/stk-push", {
-          order_id: orderId,
-          phone: clean,
-        });
+        try {
+          payRes = await API.post("/api/payments/mpesa/stk-push", {
+            order_id: orderId,
+            phone: clean,
+          });
+        } catch (stkErr) {
+          stkError =
+            stkErr?.response?.data?.detail ||
+            "Safaricom did not confirm that the payment prompt was sent.";
+        }
       }
 
       setResult({
@@ -133,8 +147,16 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
         payment: payRes?.data,
       });
 
-      if (method === "mpesa") startPolling(orderId, clean);
-      onSuccess?.(orderId);
+      if (method === "mpesa") {
+        if (stkError) {
+          setStkInitiationFailed(true);
+          setRetryError(stkError);
+          setPaymentState("failed");
+        } else {
+          setStkInitiationFailed(false);
+          startPolling(orderId, clean);
+        }
+      }
     } catch (err) {
       setError(err?.response?.data?.detail || "Checkout failed");
     } finally {
@@ -154,6 +176,7 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
       if (typeof r.data?.retries_left === "number") {
         setRetriesLeft(r.data.retries_left);
       }
+      setStkInitiationFailed(false);
       startPolling(result.order_id, result.phone);
     } catch (err) {
       const status = err?.response?.status;
@@ -374,10 +397,13 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
           {paymentState === "failed" && (
             <div style={{ textAlign: "center" }} data-testid="mpesa-failed">
               <div style={{ fontSize: 44 }}>❌</div>
-              <h2 style={{ margin: "6px 0", color: "#b91c1c" }}>Payment failed</h2>
+              <h2 style={{ margin: "6px 0", color: "#b91c1c" }}>
+                {stkInitiationFailed ? "M-Pesa prompt not confirmed" : "Payment failed"}
+              </h2>
               <p style={{ color: "#334155", fontSize: 14 }}>
-                You may have cancelled the prompt, entered the wrong PIN, or had
-                insufficient balance. Try again — no order is lost.
+                {stkInitiationFailed
+                  ? "Your order has been saved. We could not confirm that Safaricom sent the prompt. Check your M-Pesa messages before requesting another prompt."
+                  : "You may have cancelled the prompt, entered the wrong PIN, or had insufficient balance. Check your M-Pesa messages before trying again."}
               </p>
             </div>
           )}

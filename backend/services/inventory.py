@@ -9,10 +9,14 @@ def _claim_inventory_resolution(db, order_id: str, resolution: str):
     if not order:
         return None
 
-    payment_status = order.get("payment_status")
-    if resolution == "restored" and payment_status == "success":
+    # Only orders that actually reserved inventory may resolve that reservation.
+    if order.get("stock_reserved") is not True:
         return None
-    if resolution == "committed" and payment_status != "success":
+
+    payment_status = order.get("payment_status")
+    if resolution == "restored" and payment_status in {"success", "confirmed"}:
+        return None
+    if resolution == "committed" and payment_status not in {"success", "confirmed"}:
         return None
 
     if resolution == "restored":

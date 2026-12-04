@@ -417,13 +417,30 @@ export default function PublicShopPage({ slug }) {
               const availableStock = isUB
                 ? Number(p.base_stock_quantity || 0)
                 : isVR
-                  ? Number(selectedVariant?.stock || 0) -
-                    Number(selectedVariant?.reserved || 0)
-                  : Number(p.stock || 0) - Number(p.reserved || 0);
+                  ? Number(selectedVariant?.stock || 0)
+                  : Number(p.stock || 0);
 
               const inStock = isUB
-                ? availableStock >= Number(selectedUnit?.quantity || 0)
-                : availableStock > 0;
+                ? (p.selling_units || []).some(
+                    (unit) =>
+                      Number(p.base_stock_quantity || 0) >= Number(unit.quantity || 0)
+                  )
+                : isVR
+                  ? (p.variants || []).some(
+                      (variant) => Number(variant.stock || 0) > 0
+                    )
+                  : availableStock > 0;
+
+              const availableOptionCount = isUB
+                ? (p.selling_units || []).filter(
+                    (unit) =>
+                      Number(p.base_stock_quantity || 0) >= Number(unit.quantity || 0)
+                  ).length
+                : isVR
+                  ? (p.variants || []).filter(
+                      (variant) => Number(variant.stock || 0) > 0
+                    ).length
+                  : 0;
               return (
                 <div
                   key={p._id}
@@ -443,6 +460,21 @@ export default function PublicShopPage({ slug }) {
                   {p.category && (
                     <small style={{ color: "#475569" }}>
                       {categoryLabel(p.category)}
+                    </small>
+                  )}
+
+                  {(isUB || isVR) && (
+                    <small
+                      style={{
+                        display: "block",
+                        marginTop: 6,
+                        color: availableOptionCount > 0 ? "#64748b" : "#dc2626",
+                        fontWeight: 600,
+                      }}
+                    >
+                      {availableOptionCount > 0
+                        ? `${availableOptionCount} option${availableOptionCount === 1 ? "" : "s"} available`
+                        : "Out of stock"}
                     </small>
                   )}
 

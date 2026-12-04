@@ -19,10 +19,41 @@ def add_order(db, payment_status="pending", items=None):
         "shop_id": "shop-001",
         "payment_status": payment_status,
         "status": "pending",
+        "stock_reserved": True,
         "stock_restored": False,
         "reservation_committed": False,
         "items": items or [],
     })
+
+
+def test_unreserved_order_cannot_restore_or_commit_stock(inventory_db):
+    db = inventory_db
+    db.products.insert_one({
+        "_id": "product-001",
+        "shop_id": "shop-001",
+        "stock": 8,
+        "reserved": 0,
+    })
+
+    db.orders.insert_one({
+        "_id": "unreserved-order",
+        "shop_id": "shop-001",
+        "payment_status": "pending",
+        "stock_reserved": False,
+        "items": [{"product_id": "product-001", "quantity": 2}],
+    })
+
+    assert inventory.restore_order_stock("unreserved-order") is False
+
+    db.orders.update_one(
+        {"_id": "unreserved-order"},
+        {"$set": {"payment_status": "success"}},
+    )
+    assert inventory.commit_order_reservation("unreserved-order") is False
+
+    product = db.products.find_one({"_id": "product-001"})
+    assert product["stock"] == 8
+    assert product["reserved"] == 0
 
 
 def test_restore_standard_stock_only_once(inventory_db):
