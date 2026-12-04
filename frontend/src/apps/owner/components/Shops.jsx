@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import API from "../../../api/client";
 import { createOwnerShop } from "../../../api/shops";
 import MPesaSettingsModal from "../../../components/MPesaSettingsModal";
+import StorefrontEditor from "./StorefrontEditor";
 import { shareOnWhatsApp, copyShopLink } from "../../../utils/share";
 import { toast } from "../../../utils/toast";
 import { redirectTop } from "../../../utils/navigate";
@@ -41,6 +42,7 @@ function Shops({ search = "" }) {
   const [shops, setShops] = useState([]);
   const [loading, setLoading] = useState(false);
   const [mpesaShop, setMpesaShop] = useState(null);
+  const [storefrontShop, setStorefrontShop] = useState(null);
 
   // =========================
   // CREATE SHOP STATE (FIXED)
@@ -416,6 +418,21 @@ function Shops({ search = "" }) {
                       🚀 Open POS
                     </button>
                     <button
+                      data-testid={`edit-storefront-btn-${shop._id}`}
+                      onClick={() => setStorefrontShop(shop)}
+                      style={{
+                        background: "#0f766e",
+                        color: "white",
+                        border: "none",
+                        padding: "8px 12px",
+                        cursor: "pointer",
+                        borderRadius: 6,
+                        fontWeight: 600,
+                      }}
+                    >
+                      🎨 Edit storefront
+                    </button>
+                    <button
                       data-testid={`mpesa-settings-btn-${shop._id}`}
                       onClick={() => setMpesaShop(shop)}
                       style={{
@@ -477,6 +494,11 @@ function Shops({ search = "" }) {
         open={!!mpesaShop}
         shop={mpesaShop}
         onClose={() => setMpesaShop(null)}
+        onSaved={loadShops}
+      />
+      <StorefrontEditor
+        shop={storefrontShop}
+        onClose={() => setStorefrontShop(null)}
         onSaved={loadShops}
       />
     </div>

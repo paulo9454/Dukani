@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Body
+from fastapi import APIRouter, Depends, HTTPException, Body, UploadFile, File, Form
+from starlette.concurrency import run_in_threadpool
 from backend.core.deps import require_roles
 from backend.db.mongo import get_db
 from backend.services.subscription_service import get_subscription
@@ -297,6 +298,219 @@ def create_owner_shop(payload: dict = Body(...), user=Depends(require_roles("own
             })
 
         raise
+
+
+
+def _normalize_whatsapp_phone(value):
+    """Normalize Kenyan and international WhatsApp numbers."""
+    if value is None or not str(value).strip():
+        return ""
+
+    raw = str(value).strip()
+
+    if (
+        not all(ch.isdigit() or ch in "+ ().-" for ch in raw)
+        or raw.count("+") > 1
+        or ("+" in raw and not raw.startswith("+"))
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid WhatsApp number, e.g. 0712345678 or +254712345678.",
+        )
+
+    digits = "".join(ch for ch in raw if ch.isdigit())
+
+    if raw.startswith("+") and 10 <= len(digits) <= 15:
+        return "+" + digits
+    if digits.startswith("0") and len(digits) == 10:
+        return "+254" + digits[1:]
+    if digits.startswith("254") and len(digits) == 12:
+        return "+" + digits
+
+    raise HTTPException(
+        status_code=400,
+        detail="Enter a valid WhatsApp number, e.g. 0712345678 or +254712345678.",
+    )
+
+
+@router.put("/shops/{shop_id}/store-profile")
+def update_store_profile(
+    shop_id: str,
+    payload: dict = Body(...),
+    user=Depends(require_roles("owner", "admin")),
+):
+    db = get_db()
+
+    shop = db.shops.find_one({"_id": shop_id})
+    if not shop:
+        raise HTTPException(status_code=404, detail="Shop not found")
+
+    if not _is_owner_scope(user, shop):
+        raise HTTPException(status_code=403, detail="Not allowed")
+
+    allowed_fields = {
+        "name",
+        "description",
+        "category",
+        "logo",
+        "banner",
+        "phone",
+        "whatsapp_phone",
+        "address",
+        "latitude",
+        "longitude",
+    }
+
+    updates = {}
+
+    for field in allowed_fields.intersection(payload):
+        value = payload[field]
+
+        if field in {"latitude", "longitude"}:
+            if value in (None, ""):
+                updates[field] = None
+            else:
+                try:
+                    number = float(value)
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail=f"Invalid {field}")
+
+                limit = 90 if field == "latitude" else 180
+                if not -limit <= number <= limit:
+                    raise HTTPException(status_code=400, detail=f"Invalid {field}")
+
+                updates[field] = number
+            continue
+
+        if value is None:
+            updates[field] = ""
+            continue
+
+        value = str(value).strip()
+
+        limits = {
+            "name": 120,
+            "description": 1000,
+            "category": 80,
+            "logo": 500,
+            "banner": 500,
+            "phone": 30,
+            "whatsapp_phone": 30,
+            "address": 300,
+        }
+
+        if len(value) > limits[field]:
+            raise HTTPException(status_code=400, detail=f"{field} is too long")
+
+        if field == "name" and not value:
+            raise HTTPException(status_code=400, detail="Shop name cannot be empty")
+
+        if field == "whatsapp_phone":
+            value = _normalize_whatsapp_phone(value)
+
+        updates[field] = value
+
+    if not updates:
+        raise HTTPException(
+            status_code=400,
+            detail="No valid profile fields supplied",
+        )
+
+    updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    db.shops.update_one({"_id": shop_id}, {"$set": updates})
+    updated = db.shops.find_one({"_id": shop_id})
+
+    return {
+        "message": "Store profile updated successfully",
+        "shop": {
+            "_id": str(updated["_id"]),
+            **{field: updated.get(field) for field in allowed_fields},
+        },
+    }
+
+
+MAX_STOREFRONT_IMAGE_BYTES = 5 * 1024 * 1024
+ALLOWED_STOREFRONT_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+def _upload_storefront_image_bytes(contents: bytes, shop_id: str, kind: str) -> str:
+    """Upload a shop logo or banner to its dedicated Cloudinary folder."""
+    import cloudinary
+    from cloudinary import uploader
+    from cloudinary.utils import cloudinary_url
+
+    if not os.getenv("CLOUDINARY_URL"):
+        raise HTTPException(status_code=503, detail="Image storage is not configured")
+
+    config = cloudinary.config(secure=True)
+    if not config.cloud_name:
+        raise HTTPException(status_code=503, detail="Image storage is not configured")
+
+    try:
+        result = uploader.upload(
+            contents,
+            folder=f"dukayko/storefronts/{shop_id}",
+            resource_type="image",
+            allowed_formats=["jpg", "jpeg", "png", "webp"],
+        )
+        delivery_url, _ = cloudinary_url(
+            result["public_id"],
+            secure=True,
+            transformation=[
+                {"width": 1800 if kind == "banner" else 1000,
+                 "height": 1000 if kind == "banner" else 1000,
+                 "crop": "limit"},
+                {"quality": "auto", "fetch_format": "auto"},
+            ],
+        )
+        return delivery_url
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Storefront image upload failed. Please try again.",
+        ) from exc
+
+
+@router.post("/shops/{shop_id}/storefront-image")
+async def upload_storefront_image(
+    shop_id: str,
+    kind: str = Form(...),
+    image: UploadFile = File(...),
+    user=Depends(require_roles("owner", "admin")),
+):
+    db = get_db()
+    shop = db.shops.find_one({"_id": shop_id})
+
+    if not shop:
+        raise HTTPException(status_code=404, detail="Shop not found")
+    if not _is_owner_scope(user, shop):
+        raise HTTPException(status_code=403, detail="Not allowed")
+    if kind not in {"logo", "banner"}:
+        raise HTTPException(status_code=400, detail="Image kind must be logo or banner")
+    if image.content_type not in ALLOWED_STOREFRONT_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Use a JPG, PNG, or WebP image")
+
+    contents = await image.read(MAX_STOREFRONT_IMAGE_BYTES + 1)
+    if not contents:
+        raise HTTPException(status_code=400, detail="The selected image is empty")
+    if len(contents) > MAX_STOREFRONT_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Images must be 5 MB or smaller")
+
+    image_url = await run_in_threadpool(
+        _upload_storefront_image_bytes, contents, shop_id, kind
+    )
+    db.shops.update_one(
+        {"_id": shop_id},
+        {"$set": {
+            kind: image_url,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+
+    return {"message": f"Store {kind} uploaded successfully", kind: image_url}
 
 
 SUBSCRIPTION_PRICES_KES = {

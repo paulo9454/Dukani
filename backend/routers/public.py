@@ -53,11 +53,13 @@ def _public_shop_view(shop: dict, slug: str) -> dict:
         "name": shop.get("name"),
         "description": shop.get("description"),
         "logo": shop.get("logo"),
+        "banner": shop.get("banner") or "",
         "category": shop.get("category"),
         "address": shop.get("address"),
         "latitude": shop.get("latitude"),
         "longitude": shop.get("longitude"),
         "phone": shop.get("phone") or shop.get("contact_phone"),
+        "whatsapp_phone": shop.get("whatsapp_phone") or "",
         "subscription_plan": shop.get("subscription_plan"),
         # Payment capabilities — customer-safe (no secrets, never).
         "mpesa_configured": mpesa_configured,

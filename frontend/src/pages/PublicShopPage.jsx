@@ -195,22 +195,26 @@ export default function PublicShopPage({ slug }) {
     >
       {/* HEADER */}
       <div style={headerStyle}>
-        <a href="/" style={{ textDecoration: "none", color: "white", display: "flex", alignItems: "center", gap: 8 }}>
-          <img
-            src="/dukayko-logo.jpg"
-            alt="Dukayko"
-            style={{ height: 28, borderRadius: 6 }}
-          />
-          <span style={{ fontWeight: 700 }}>Dukayko</span>
-        </a>
-        <span style={{ opacity: 0.85, fontSize: 13 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, opacity: 0.75 }}>
+          {shop?.name || "Online shop"}
+        </span>
+        <span style={{ opacity: 0.9, fontSize: 13 }}>
           🛒 {cart.length} item{cart.length === 1 ? "" : "s"} ·{" "}
           {formatKES(cartTotal)}
         </span>
       </div>
 
-      {/* SHOP HERO — premium banner */}
-      <div style={heroBanner}>
+      {/* SHOP HERO — owner-branded storefront */}
+      <div
+        style={{
+          ...heroBanner,
+          backgroundImage: shop?.banner
+            ? `linear-gradient(rgba(15,23,42,0.68), rgba(15,23,42,0.76)), url("${shop.banner}")`
+            : undefined,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+        }}
+      >
         <div style={heroBannerInner}>
           {shop?.logo ? (
             <img
@@ -224,9 +228,6 @@ export default function PublicShopPage({ slug }) {
             </div>
           )}
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1, opacity: 0.85, textTransform: "uppercase" }}>
-              Verified shop on Dukayko
-            </div>
             <h1 style={heroTitle}>{shop?.name}</h1>
             {shop?.description && (
               <p style={heroSubtitle}>{shop.description}</p>
@@ -259,17 +260,20 @@ export default function PublicShopPage({ slug }) {
                   📞 {shop.phone}
                 </a>
               )}
+              {shop?.whatsapp_phone && (
+                <a
+                  href={`https://wa.me/${String(shop.whatsapp_phone).replace(/\D/g, "")}?text=${encodeURIComponent(`Hello ${shop.name || "shop"}, I found your store online and would like to make an enquiry.`)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  data-testid="shop-whatsapp-link"
+                  style={{ ...heroChip, textDecoration: "none", background: "rgba(22,163,74,0.9)" }}
+                >
+                  WhatsApp ↗
+                </a>
+              )}
             </div>
           </div>
         </div>
-      </div>
-
-      {/* TRUST STRIP — "real online store" signals */}
-      <div style={trustStrip}>
-        <span style={trustItem}>🔒 Secure checkout</span>
-        <span style={trustItem}>🟢 M-Pesa & Card</span>
-        <span style={trustItem}>📦 Local delivery</span>
-        <span style={trustItem}>⭐ Verified shop</span>
       </div>
 
       {/* TRACK ORDER TILE */}
@@ -804,23 +808,6 @@ const heroChip = {
   padding: "6px 12px",
   borderRadius: 999,
   backdropFilter: "blur(6px)",
-};
-const trustStrip = {
-  display: "flex",
-  gap: 18,
-  flexWrap: "wrap",
-  justifyContent: "center",
-  background: "#fff",
-  borderBottom: "1px solid #e2e8f0",
-  padding: "12px 20px",
-  fontSize: 13,
-  color: "#0f172a",
-};
-const trustItem = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-  fontWeight: 600,
 };
 const cardStyle = {
   background: "white",
