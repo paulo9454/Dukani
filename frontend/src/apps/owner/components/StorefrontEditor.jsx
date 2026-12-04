@@ -133,7 +133,12 @@ export default function StorefrontEditor({ shop, onClose, onSaved }) {
 
       await API.post(
         `/api/owner/shops/${shop._id}/storefront-image`,
-        data
+        data,
+        {
+          headers: {
+            "Content-Type": "multipart/form-data",
+          },
+        }
       );
 
       setMessage(`${kind === "logo" ? "Logo" : "Banner"} uploaded successfully.`);
