@@ -2,7 +2,7 @@ import { useState } from "react";
 import API from "../api/client";
 
 export default function OrderTrack({ orderId }) {
-  const [contact, setContact] = useState("");
+  const [contact, setContact] = useState(() => new URLSearchParams(window.location.search).get("contact") || "");
   const [order, setOrder] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);

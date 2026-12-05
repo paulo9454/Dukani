@@ -19,17 +19,31 @@ export default function PublicShopPage({ slug }) {
   const [pickerProduct, setPickerProduct] = useState(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("all");
-  const [cartCollapsed, setCartCollapsed] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activePanel, setActivePanel] = useState(null);
 
-  // Track-order tile state
+  // Track-order popup state
   const [trackPhone, setTrackPhone] = useState("");
   const [trackLoading, setTrackLoading] = useState(false);
   const [trackError, setTrackError] = useState("");
 
   const visibleProducts = useMemo(() => {
-    if (activeCategory === "all") return products;
-    return products.filter((p) => (p.category || "") === activeCategory);
-  }, [products, activeCategory]);
+    const query = searchQuery.trim().toLowerCase();
+
+    return products.filter((p) => {
+      const matchesCategory =
+        activeCategory === "all" || (p.category || "") === activeCategory;
+
+      const searchableText = [
+        p.name,
+        p.category,
+        p.description,
+        p.brand,
+      ].filter(Boolean).join(" ").toLowerCase();
+
+      return matchesCategory && (!query || searchableText.includes(query));
+    });
+  }, [products, activeCategory, searchQuery]);
 
   useEffect(() => {
     const load = async () => {
@@ -187,22 +201,59 @@ export default function PublicShopPage({ slug }) {
 
   return (
     <div
-      style={{
-        ...shellStyle,
-        paddingBottom:
-          cart.length > 0 && !cartCollapsed ? 320 : cart.length > 0 ? 80 : 0,
-      }}
+      style={shellStyle}
     >
-      {/* HEADER */}
-      <div style={headerStyle}>
-        <span style={{ fontSize: 12, fontWeight: 600, opacity: 0.75 }}>
-          {shop?.name || "Online shop"}
-        </span>
-        <span style={{ opacity: 0.9, fontSize: 13 }}>
-          🛒 {cart.length} item{cart.length === 1 ? "" : "s"} ·{" "}
-          {formatKES(cartTotal)}
-        </span>
-      </div>
+      {/* CUSTOMER STOREFRONT NAVIGATION */}
+      <header style={storeNavStyle}>
+        <a href={`/shop/${slug}`} style={storeBrandStyle}>
+          {shop?.logo ? (
+            <img src={shop.logo} alt="" style={storeNavLogoStyle} />
+          ) : (
+            <span style={storeNavLogoFallbackStyle}>
+              {(shop?.name || "S").charAt(0).toUpperCase()}
+            </span>
+          )}
+          <span style={storeNameStyle}>{shop?.name || "Online shop"}</span>
+        </a>
+
+        <nav style={storeActionsStyle} aria-label="Shop navigation">
+          <button
+            type="button"
+            onClick={() => setActivePanel(activePanel === "categories" ? null : "categories")}
+            style={navActionStyle}
+            aria-expanded={activePanel === "categories"}
+          >
+            ☷ <span>Categories</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActivePanel(activePanel === "cart" ? null : "cart")}
+            style={navActionStyle}
+            aria-expanded={activePanel === "cart"}
+          >
+            🛒 <span>Cart ({cart.reduce((sum, item) => sum + item.qty, 0)})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActivePanel(activePanel === "track" ? null : "track")}
+            style={navActionStyle}
+            aria-expanded={activePanel === "track"}
+          >
+            📦 <span>Track order</span>
+          </button>
+          {shop?.whatsapp_phone && (
+            <a
+              href={`https://wa.me/${String(shop.whatsapp_phone).replace(/\D/g, "")}?text=${encodeURIComponent(`Hello ${shop.name || "shop"}, I found your store online and would like to make an enquiry.`)}`}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="shop-whatsapp-link"
+              style={navActionLinkStyle}
+            >
+              <span>☏</span> <span>WhatsApp</span>
+            </a>
+          )}
+        </nav>
+      </header>
 
       {/* SHOP HERO — owner-branded storefront */}
       <div
@@ -216,19 +267,7 @@ export default function PublicShopPage({ slug }) {
         }}
       >
         <div style={heroBannerInner}>
-          {shop?.logo ? (
-            <img
-              src={shop.logo}
-              alt={shop.name}
-              style={heroLogo}
-            />
-          ) : (
-            <div style={{ ...heroLogo, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 36, background: "rgba(255,255,255,0.18)" }}>
-              {(shop?.name || "?").charAt(0).toUpperCase()}
-            </div>
-          )}
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h1 style={heroTitle}>{shop?.name}</h1>
             {shop?.description && (
               <p style={heroSubtitle}>{shop.description}</p>
             )}
@@ -260,93 +299,31 @@ export default function PublicShopPage({ slug }) {
                   📞 {shop.phone}
                 </a>
               )}
-              {shop?.whatsapp_phone && (
-                <a
-                  href={`https://wa.me/${String(shop.whatsapp_phone).replace(/\D/g, "")}?text=${encodeURIComponent(`Hello ${shop.name || "shop"}, I found your store online and would like to make an enquiry.`)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  data-testid="shop-whatsapp-link"
-                  style={{ ...heroChip, textDecoration: "none", background: "rgba(22,163,74,0.9)" }}
-                >
-                  WhatsApp ↗
-                </a>
-              )}
+
             </div>
           </div>
         </div>
       </div>
 
-      {/* TRACK ORDER TILE */}
-      <div style={{ padding: "16px 24px 0", maxWidth: 1200, margin: "0 auto" }}>
-        <div
-          data-testid="track-order-tile"
+      {/* PRODUCT SEARCH */}
+      <div style={{ maxWidth: 1200, margin: "0 auto", padding: "20px 24px 0" }}>
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder={`Search products in ${shop?.name || "this shop"}...`}
+          aria-label="Search shop products"
           style={{
-            background: "#f1f5f9",
-            border: "1px solid #e2e8f0",
-            borderRadius: 12,
-            padding: 14,
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: 10,
+            width: "100%",
+            boxSizing: "border-box",
+            minHeight: 48,
+            padding: "12px 16px",
+            border: "1px solid #cbd5e1",
+            borderRadius: 10,
+            background: "#fff",
+            fontSize: 15,
           }}
-        >
-          <div style={{ fontWeight: 700, color: "#0f172a", marginRight: 4 }}>
-            📦 Already ordered?
-          </div>
-          <input
-            data-testid="track-phone-input"
-            type="tel"
-            inputMode="tel"
-            placeholder="Enter phone number"
-            value={trackPhone}
-            onChange={(e) => {
-              setTrackPhone(e.target.value);
-              if (trackError) setTrackError("");
-            }}
-            onKeyDown={(e) => e.key === "Enter" && lookupOrder()}
-            style={{
-              flex: "1 1 180px",
-              minHeight: 42,
-              padding: "10px 12px",
-              border: "1px solid #cbd5e1",
-              borderRadius: 8,
-              fontSize: 14,
-              background: "white",
-            }}
-          />
-          <button
-            data-testid="track-order-btn"
-            onClick={lookupOrder}
-            disabled={trackLoading}
-            style={{
-              minHeight: 44,
-              padding: "10px 18px",
-              background: "#0f172a",
-              color: "white",
-              border: "none",
-              borderRadius: 8,
-              fontWeight: 700,
-              cursor: trackLoading ? "wait" : "pointer",
-              opacity: trackLoading ? 0.7 : 1,
-            }}
-          >
-            {trackLoading ? "Looking up…" : "Track order"}
-          </button>
-          {trackError && (
-            <div
-              data-testid="track-order-error"
-              style={{
-                flexBasis: "100%",
-                color: "#dc2626",
-                fontSize: 13,
-                marginTop: 2,
-              }}
-            >
-              {trackError}
-            </div>
-          )}
-        </div>
+        />
       </div>
 
       {/* PRODUCTS GRID */}
@@ -358,45 +335,15 @@ export default function PublicShopPage({ slug }) {
           {visibleProducts.length} item{visibleProducts.length === 1 ? "" : "s"} available · prices in KES · order online
         </p>
 
-        {/* 🧩 CATEGORY BAR */}
-        {products.length > 0 && (
-          <div
-            data-testid="public-shop-category-bar"
-            style={{
-              display: "flex",
-              gap: 10,
-              overflowX: "auto",
-              paddingBottom: 8,
-              marginBottom: 16,
-            }}
-          >
-            <button
-              onClick={() => setActiveCategory("all")}
-              data-testid="public-category-all"
-              style={pillStyle(activeCategory === "all")}
-            >
-              🏪 All
-            </button>
-            {DEFAULT_CATEGORIES.filter((c) =>
-              products.some((p) => p.category === c.value)
-            ).map((c) => (
-              <button
-                key={c.value}
-                onClick={() => setActiveCategory(c.value)}
-                data-testid={`public-category-${c.value}`}
-                style={pillStyle(activeCategory === c.value)}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-        )}
-
         {visibleProducts.length === 0 ? (
           <p style={{ color: "#475569" }}>
             {products.length === 0
               ? "This shop has no products yet."
-              : "No products in this category yet."}
+              : searchQuery.trim()
+                ? `No products match "${searchQuery.trim()}". Try another search.`
+                : activeCategory !== "all"
+                  ? "No products in this category yet."
+                  : "No products are available right now."}
           </p>
         ) : (
           <div
@@ -582,158 +529,249 @@ export default function PublicShopPage({ slug }) {
         </div>
       </footer>
 
-      {/* CART */}
-      {cart.length > 0 && (
+      {/* STOREFRONT ACTION PANELS */}
+      {activePanel && (
         <div
-          style={{
-            ...cartStyle,
-            maxHeight: cartCollapsed ? 56 : "70vh",
-            overflowY: cartCollapsed ? "hidden" : "auto",
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setActivePanel(null);
           }}
-          data-testid="public-cart"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 1000,
+            background: "rgba(15,23,42,0.55)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            padding: 16,
+          }}
         >
-          <div
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              activePanel === "categories" ? "Shop categories" :
+              activePanel === "cart" ? "Shopping cart" : "Track your order"
+            }
             style={{
+              background: "#fff",
+              width: "min(480px, 100%)",
+              maxHeight: "85vh",
+              overflowY: "auto",
+              borderRadius: 16,
+              padding: 20,
+              boxShadow: "0 20px 50px rgba(0,0,0,0.25)",
+              color: "#0f172a",
+            }}
+          >
+            <div style={{
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
-              cursor: "pointer",
-            }}
-            onClick={() => setCartCollapsed((v) => !v)}
-            data-testid="public-cart-toggle"
-          >
-            <b>
-              🛒 Cart ({cart.reduce((s, c) => s + c.qty, 0)}) ·{" "}
-              {formatKES(cartTotal)}
-            </b>
-            <span
-              style={{ color: "#475569", fontSize: 18, lineHeight: 1 }}
-              aria-label={cartCollapsed ? "Expand cart" : "Collapse cart"}
-            >
-              {cartCollapsed ? "▲" : "▼"}
-            </span>
-          </div>
+              marginBottom: 16,
+            }}>
+              <h2 style={{ margin: 0, fontSize: 20 }}>
+                {activePanel === "categories" ? "Shop categories" :
+                 activePanel === "cart" ? "Your shopping cart" : "Track your order"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActivePanel(null)}
+                aria-label="Close panel"
+                style={{
+                  border: 0,
+                  background: "#f1f5f9",
+                  borderRadius: 8,
+                  width: 36,
+                  height: 36,
+                  fontSize: 22,
+                  cursor: "pointer",
+                }}
+              >
+                ×
+              </button>
+            </div>
 
-          {!cartCollapsed && (
-            <>
-              <div style={{ marginTop: 8 }}>
-                {cart.map((c) => (
-                  <div
-                    key={c._lineId || c._id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                      padding: "6px 0",
-                      borderBottom: "1px solid #f1f5f9",
+            {activePanel === "categories" && (
+              <div style={{ display: "grid", gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCategory("all");
+                    setActivePanel(null);
+                  }}
+                  style={panelCategoryStyle(activeCategory === "all")}
+                >
+                  🏪 All products
+                </button>
+                {DEFAULT_CATEGORIES.filter((c) =>
+                  products.some((product) => product.category === c.value)
+                ).map((c) => (
+                  <button
+                    type="button"
+                    key={c.value}
+                    onClick={() => {
+                      setActiveCategory(c.value);
+                      setActivePanel(null);
                     }}
+                    style={panelCategoryStyle(activeCategory === c.value)}
                   >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div
-                        style={{
-                          fontSize: 13,
-                          color: "#0f172a",
-                          fontWeight: 600,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {c.name}
-                      </div>
-                      <div style={{ fontSize: 11, color: "#64748b" }}>
-                        {formatKES(c.price)} ea
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                      <button
-                        data-testid={`public-cart-decrease-${c._lineId || c._id}`}
-                        onClick={() =>
-                          changeQty(c._lineId || c._id, -1)
-                        }
-                        style={qtyBtnStyle}
-                        aria-label="Decrease"
-                      >
-                        −
-                      </button>
-                      <span
-                        data-testid={`public-cart-qty-${c._lineId || c._id}`}
-                        style={{
-                          minWidth: 22,
-                          textAlign: "center",
-                          fontWeight: 700,
-                          color: "#0f172a",
-                        }}
-                      >
-                        {c.qty}
-                      </span>
-                      <button
-                        data-testid={`public-cart-increase-${c._lineId || c._id}`}
-                        onClick={() =>
-                          changeQty(c._lineId || c._id, +1)
-                        }
-                        style={qtyBtnStyle}
-                        aria-label="Increase"
-                      >
-                        +
-                      </button>
-                      <button
-                        onClick={() => removeFromCart(c._lineId || c._id)}
-                        data-testid={`public-cart-remove-${c._lineId || c._id}`}
-                        style={{
-                          ...qtyBtnStyle,
-                          color: "#dc2626",
-                          marginLeft: 2,
-                        }}
-                        aria-label="Remove"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  </div>
+                    {c.label}
+                  </button>
                 ))}
               </div>
-              <div
-                style={{
-                  borderTop: "1px solid #e2e8f0",
-                  marginTop: 6,
-                  paddingTop: 6,
-                  display: "flex",
-                  justifyContent: "space-between",
-                  fontWeight: 700,
-                }}
-              >
-                <span>Total</span>
-                <span>{formatKES(cartTotal)}</span>
+            )}
+
+            {activePanel === "cart" && (
+              <div>
+                {cart.length === 0 ? (
+                  <p style={{ color: "#64748b", textAlign: "center", padding: 24 }}>
+                    Your cart is empty. Add some products to get started.
+                  </p>
+                ) : (
+                  <>
+                    {cart.map((c) => (
+                      <div
+                        key={c._lineId || c._id}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 10,
+                          padding: "12px 0",
+                          borderBottom: "1px solid #e2e8f0",
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontWeight: 600, fontSize: 14 }}>
+                            {c.name}
+                          </div>
+                          <div style={{ color: "#64748b", fontSize: 12 }}>
+                            {formatKES(c.price)} each
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => changeQty(c._lineId || c._id, -1)}
+                            style={qtyBtnStyle}
+                            aria-label="Decrease quantity"
+                          >−</button>
+                          <b>{c.qty}</b>
+                          <button
+                            type="button"
+                            onClick={() => changeQty(c._lineId || c._id, 1)}
+                            style={qtyBtnStyle}
+                            aria-label="Increase quantity"
+                          >+</button>
+                          <button
+                            type="button"
+                            onClick={() => removeFromCart(c._lineId || c._id)}
+                            style={{ ...qtyBtnStyle, color: "#dc2626" }}
+                            aria-label="Remove item"
+                          >×</button>
+                        </div>
+                      </div>
+                    ))}
+
+                    <div style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontWeight: 800,
+                      fontSize: 17,
+                      padding: "16px 0",
+                    }}>
+                      <span>Total</span>
+                      <span>{formatKES(cartTotal)}</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="public-shop-checkout"
+                      onClick={() => {
+                        setActivePanel(null);
+                        setCheckoutOpen(true);
+                        API.post("/api/analytics/track", {
+                          event_type: "checkout_start",
+                          shop_id: shop?._id,
+                          metadata: { items: cart.length, total: cartTotal },
+                        }).catch(() => {});
+                      }}
+                      style={{
+                        width: "100%",
+                        minHeight: 48,
+                        background: "#16a34a",
+                        color: "#fff",
+                        border: 0,
+                        borderRadius: 9,
+                        fontWeight: 700,
+                        fontSize: 15,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Proceed to checkout
+                    </button>
+                  </>
+                )}
               </div>
-              <button
-                data-testid="public-shop-checkout"
-                onClick={() => {
-                  setCheckoutOpen(true);
-                  API.post("/api/analytics/track", {
-                    event_type: "checkout_start",
-                    shop_id: shop?._id,
-                    metadata: { items: cart.length, total: cartTotal },
-                  }).catch(() => {});
-                }}
-                style={{
-                  marginTop: 8,
-                  padding: "10px",
-                  width: "100%",
-                  background: "#16a34a",
-                  color: "white",
-                  border: "none",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  fontWeight: 700,
-                  minHeight: 44,
-                }}
-              >
-                Checkout
-              </button>
-            </>
-          )}
+            )}
+
+            {activePanel === "track" && (
+              <div>
+                <p style={{ color: "#64748b", fontSize: 14, marginTop: 0 }}>
+                  Enter the phone number you used when placing your order.
+                </p>
+                <input
+                  data-testid="track-phone-input"
+                  type="tel"
+                  inputMode="tel"
+                  placeholder="Enter phone number"
+                  value={trackPhone}
+                  onChange={(e) => {
+                    setTrackPhone(e.target.value);
+                    if (trackError) setTrackError("");
+                  }}
+                  onKeyDown={(e) => e.key === "Enter" && lookupOrder()}
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    minHeight: 46,
+                    padding: 12,
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 8,
+                    fontSize: 15,
+                    marginBottom: 10,
+                  }}
+                />
+                {trackError && (
+                  <p data-testid="track-order-error" style={{
+                    color: "#dc2626",
+                    fontSize: 13,
+                  }}>
+                    {trackError}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  data-testid="track-order-btn"
+                  onClick={lookupOrder}
+                  disabled={trackLoading}
+                  style={{
+                    width: "100%",
+                    minHeight: 46,
+                    background: "#0f172a",
+                    color: "#fff",
+                    border: 0,
+                    borderRadius: 8,
+                    fontWeight: 700,
+                    cursor: trackLoading ? "wait" : "pointer",
+                  }}
+                >
+                  {trackLoading ? "Looking up..." : "Find my order"}
+                </button>
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -748,6 +786,106 @@ export default function PublicShopPage({ slug }) {
     </div>
   );
 }
+
+const storeNavStyle = {
+  position: "sticky",
+  top: 0,
+  zIndex: 100,
+  display: "flex",
+  justifyContent: "space-between",
+  alignItems: "center",
+  gap: 12,
+  flexWrap: "wrap",
+  padding: "10px clamp(12px, 3vw, 28px)",
+  background: "#ffffff",
+  borderBottom: "1px solid #e2e8f0",
+  boxShadow: "0 2px 8px rgba(15,23,42,0.05)",
+};
+
+const storeBrandStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: 9,
+  minWidth: 0,
+  color: "#0f172a",
+  textDecoration: "none",
+};
+
+const storeNavLogoStyle = {
+  width: 40,
+  height: 40,
+  objectFit: "cover",
+  borderRadius: 8,
+  flexShrink: 0,
+};
+
+const storeNavLogoFallbackStyle = {
+  width: 40,
+  height: 40,
+  display: "grid",
+  placeItems: "center",
+  flexShrink: 0,
+  borderRadius: 8,
+  background: "#0f766e",
+  color: "#ffffff",
+  fontWeight: 800,
+  fontSize: 20,
+};
+
+const storeNameStyle = {
+  fontSize: 16,
+  fontWeight: 800,
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  maxWidth: "min(42vw, 260px)",
+};
+
+const storeActionsStyle = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "flex-end",
+  gap: 6,
+  flexWrap: "wrap",
+};
+
+const navActionStyle = {
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 5,
+  minHeight: 38,
+  padding: "7px 10px",
+  border: "1px solid #e2e8f0",
+  borderRadius: 8,
+  background: "#ffffff",
+  color: "#334155",
+  fontSize: 13,
+  fontWeight: 650,
+  cursor: "pointer",
+};
+
+const navActionLinkStyle = {
+  ...navActionStyle,
+  color: "#15803d",
+  textDecoration: "none",
+  borderColor: "#bbf7d0",
+  background: "#f0fdf4",
+};
+
+const panelCategoryStyle = (active) => ({
+  width: "100%",
+  minHeight: 44,
+  padding: "10px 13px",
+  textAlign: "left",
+  border: active ? "1px solid #0f766e" : "1px solid #e2e8f0",
+  borderRadius: 9,
+  background: active ? "#0f766e" : "#f8fafc",
+  color: active ? "#ffffff" : "#0f172a",
+  fontSize: 14,
+  fontWeight: 650,
+  cursor: "pointer",
+});
 
 const shellStyle = {
   minHeight: "100vh",
