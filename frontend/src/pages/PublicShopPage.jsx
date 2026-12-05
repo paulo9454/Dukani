@@ -257,6 +257,39 @@ export default function PublicShopPage({ slug }) {
 
           <button
             type="button"
+            onClick={() => setActivePanel(activePanel === "menu" ? null : "menu")}
+            aria-label="Open shop menu"
+            aria-expanded={activePanel === "menu"}
+            title="Shop menu"
+            data-testid="public-shop-menu"
+            style={{
+              width: 44,
+              height: 44,
+              display: "grid",
+              placeItems: "center",
+              border: 0,
+              borderRadius: 8,
+              background: "transparent",
+              color: "#334155",
+              cursor: "pointer",
+            }}
+          >
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActivePanel(activePanel === "cart" ? null : "cart")}
             aria-label={`Shopping cart, ${cart.reduce((sum, item) => sum + item.qty, 0)} items`}
             aria-expanded={activePanel === "cart"}
@@ -306,43 +339,6 @@ export default function PublicShopPage({ slug }) {
           backgroundPosition: "center",
         }}
       >
-        <div style={heroBannerInner}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            {shop?.description && (
-              <p style={heroSubtitle}>{shop.description}</p>
-            )}
-            <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: 10 }}>
-              {shop?.category && (
-                <span style={heroChip}>📂 {shop.category}</span>
-              )}
-              {shop?.address && (
-                <a
-                  href={
-                    shop.latitude && shop.longitude
-                      ? `https://www.google.com/maps/search/?api=1&query=${shop.latitude},${shop.longitude}`
-                      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(shop.address)}`
-                  }
-                  target="_blank"
-                  rel="noreferrer"
-                  data-testid="shop-location-map-link"
-                  style={{ ...heroChip, textDecoration: "none", cursor: "pointer" }}
-                  title="Open in Google Maps"
-                >
-                  📍 {shop.address} ↗
-                </a>
-              )}
-              {shop?.phone && (
-                <a
-                  href={`tel:${shop.phone}`}
-                  style={{ ...heroChip, textDecoration: "none" }}
-                >
-                  📞 {shop.phone}
-                </a>
-              )}
-
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* EXPANDABLE PRODUCT SEARCH */}
@@ -387,9 +383,6 @@ export default function PublicShopPage({ slug }) {
         <h2 style={{ marginTop: 0, color: "#0f172a", fontSize: 22 }}>
           Shop products
         </h2>
-        <p style={{ color: "#64748b", marginTop: -8, fontSize: 14 }}>
-          {visibleProducts.length} item{visibleProducts.length === 1 ? "" : "s"} available · prices in KES · order online
-        </p>
 
         {visibleProducts.length === 0 ? (
           <p style={{ color: "#475569" }}>
@@ -567,20 +560,121 @@ export default function PublicShopPage({ slug }) {
         />
       )}
 
-      {/* FOOTER — credits owner + Dukayko branding */}
-      <footer style={footerStyle}>
-        <div>
-          {shop?.address && (
-            <div style={{ fontSize: 13, color: "#94a3b8" }}>
-              📍 {shop.address}
-            </div>
-          )}
-          <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
+      {/* FOOTER — shop information and Dukayko branding */}
+      <footer
+        style={{
+          ...footerStyle,
+          textAlign: "left",
+          padding: "36px clamp(16px, 4vw, 40px) 20px",
+        }}
+      >
+        <div
+          style={{
+            width: "100%",
+            maxWidth: 1200,
+            margin: "0 auto",
+          }}
+        >
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 190px), 1fr))",
+              gap: 28,
+            }}
+          >
+            <section>
+              <h3 style={{ color: "#fff", fontSize: 16, margin: "0 0 12px" }}>
+                About Us
+              </h3>
+              {shop?.description && (
+                <p style={{ fontSize: 14, lineHeight: 1.7, margin: 0 }}>
+                  {shop.description}
+                </p>
+              )}
+            </section>
+
+            <section>
+              <h3 style={{ color: "#fff", fontSize: 16, margin: "0 0 12px" }}>
+                Location & Contact
+              </h3>
+              {shop?.address && (
+                <p style={{ fontSize: 14, lineHeight: 1.7, margin: "0 0 8px" }}>
+                  📍{" "}
+                  <a
+                    href={
+                      shop.latitude && shop.longitude
+                        ? `https://www.google.com/maps/search/?api=1&query=${shop.latitude},${shop.longitude}`
+                        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(shop.address)}`
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: "#cbd5e1", textDecoration: "none" }}
+                  >
+                    {shop.address}
+                  </a>
+                </p>
+              )}
+              {shop?.phone && (
+                <p style={{ fontSize: 14, margin: 0 }}>
+                  📞{" "}
+                  <a
+                    href={`tel:${shop.phone}`}
+                    style={{ color: "#cbd5e1", textDecoration: "none" }}
+                  >
+                    {shop.phone}
+                  </a>
+                </p>
+              )}
+            </section>
+
+            {(shop?.facebook_url || shop?.instagram_url) && (
+              <section>
+                <h3 style={{ color: "#fff", fontSize: 16, margin: "0 0 12px" }}>
+                  Follow Us
+                </h3>
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {shop?.facebook_url && (
+                    <a
+                      href={shop.facebook_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: "#cbd5e1", textDecoration: "none", fontSize: 14 }}
+                    >
+                      Facebook
+                    </a>
+                  )}
+                  {shop?.instagram_url && (
+                    <a
+                      href={shop.instagram_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: "#cbd5e1", textDecoration: "none", fontSize: 14 }}
+                    >
+                      Instagram
+                    </a>
+                  )}
+                </div>
+              </section>
+            )}
+          </div>
+
+          <div
+            style={{
+              borderTop: "1px solid #334155",
+              marginTop: 28,
+              paddingTop: 18,
+              textAlign: "center",
+              fontSize: 13,
+              color: "#94a3b8",
+            }}
+          >
             Powered by{" "}
-            <a href="/" style={{ color: "#0f766e", textDecoration: "none", fontWeight: 700 }}>
+            <a
+              href="/"
+              style={{ color: "#2dd4bf", textDecoration: "none", fontWeight: 700 }}
+            >
               Dukayko
-            </a>{" "}
-            · Open your own online shop in minutes
+            </a>
           </div>
         </div>
       </footer>
@@ -606,6 +700,7 @@ export default function PublicShopPage({ slug }) {
             role="dialog"
             aria-modal="true"
             aria-label={
+              activePanel === "menu" ? "Shop menu" :
               activePanel === "categories" ? "Shop categories" :
               activePanel === "cart" ? "Shopping cart" : "Track your order"
             }
@@ -627,7 +722,8 @@ export default function PublicShopPage({ slug }) {
               marginBottom: 16,
             }}>
               <h2 style={{ margin: 0, fontSize: 20 }}>
-                {activePanel === "categories" ? "Shop categories" :
+                {activePanel === "menu" ? "Shop menu" :
+                 activePanel === "categories" ? "Shop categories" :
                  activePanel === "cart" ? "Your shopping cart" : "Track your order"}
               </h2>
               <button
@@ -647,6 +743,42 @@ export default function PublicShopPage({ slug }) {
                 ×
               </button>
             </div>
+
+            {activePanel === "menu" && (
+              <div style={{ display: "grid", gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => setActivePanel("categories")}
+                  style={panelCategoryStyle(false)}
+                >
+                  📂 Categories
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActivePanel("track")}
+                  style={panelCategoryStyle(false)}
+                >
+                  📦 Track Order
+                </button>
+
+                {shop?.phone && (
+                  <a
+                    href={`https://wa.me/${String(shop.phone).replace(/\D/g, "")}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      ...panelCategoryStyle(false),
+                      display: "block",
+                      textAlign: "center",
+                      textDecoration: "none",
+                    }}
+                  >
+                    💬 WhatsApp
+                  </a>
+                )}
+              </div>
+            )}
 
             {activePanel === "categories" && (
               <div style={{ display: "grid", gap: 8 }}>
