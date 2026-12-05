@@ -20,6 +20,7 @@ export default function PublicShopPage({ slug }) {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [activePanel, setActivePanel] = useState(null);
 
   // Track-order popup state
@@ -216,42 +217,81 @@ export default function PublicShopPage({ slug }) {
           <span style={storeNameStyle}>{shop?.name || "Online shop"}</span>
         </a>
 
-        <nav style={storeActionsStyle} aria-label="Shop navigation">
+        <nav style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "flex-end",
+          gap: 8,
+          flexShrink: 0,
+        }} aria-label="Shop navigation">
+
           <button
             type="button"
-            onClick={() => setActivePanel(activePanel === "categories" ? null : "categories")}
-            style={navActionStyle}
-            aria-expanded={activePanel === "categories"}
+            onClick={() => {
+              if (searchOpen) setSearchQuery("");
+              setSearchOpen(!searchOpen);
+            }}
+            aria-label={searchOpen ? "Close product search" : "Search products"}
+            aria-expanded={searchOpen}
+            title="Search products"
+            style={{
+              width: 44,
+              height: 44,
+              display: "grid",
+              placeItems: "center",
+              border: 0,
+              borderRadius: 8,
+              background: "transparent",
+              color: "#334155",
+              cursor: "pointer",
+            }}
           >
-            ☷ <span>Categories</span>
+            <svg width="23" height="23" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" strokeWidth="1.8"
+              strokeLinecap="round" strokeLinejoin="round"
+              aria-hidden="true">
+              <circle cx="10.8" cy="10.8" r="7" />
+              <path d="m16 16 5 5" />
+            </svg>
           </button>
+
           <button
             type="button"
             onClick={() => setActivePanel(activePanel === "cart" ? null : "cart")}
-            style={navActionStyle}
+            aria-label={`Shopping cart, ${cart.reduce((sum, item) => sum + item.qty, 0)} items`}
             aria-expanded={activePanel === "cart"}
+            title="Shopping cart"
+            data-testid="public-shop-cart"
+            style={{
+              minWidth: 44,
+              height: 44,
+              padding: "0 8px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              border: 0,
+              borderRadius: 8,
+              background: "transparent",
+              color: "#334155",
+              cursor: "pointer",
+            }}
           >
-            🛒 <span>Cart ({cart.reduce((sum, item) => sum + item.qty, 0)})</span>
+            <svg width="24" height="24" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" strokeWidth="1.7"
+              strokeLinecap="round" strokeLinejoin="round"
+              aria-hidden="true">
+              <path d="M5 8h14l1 13H4L5 8Z" />
+              <path d="M9 9V6a3 3 0 0 1 6 0v3" />
+            </svg>
+            <span style={{
+              fontSize: 12,
+              fontWeight: 750,
+              color: "#15803d",
+            }}>
+              {cart.reduce((sum, item) => sum + item.qty, 0)}
+            </span>
           </button>
-          <button
-            type="button"
-            onClick={() => setActivePanel(activePanel === "track" ? null : "track")}
-            style={navActionStyle}
-            aria-expanded={activePanel === "track"}
-          >
-            📦 <span>Track order</span>
-          </button>
-          {shop?.whatsapp_phone && (
-            <a
-              href={`https://wa.me/${String(shop.whatsapp_phone).replace(/\D/g, "")}?text=${encodeURIComponent(`Hello ${shop.name || "shop"}, I found your store online and would like to make an enquiry.`)}`}
-              target="_blank"
-              rel="noreferrer"
-              data-testid="shop-whatsapp-link"
-              style={navActionLinkStyle}
-            >
-              <span>☏</span> <span>WhatsApp</span>
-            </a>
-          )}
         </nav>
       </header>
 
@@ -305,26 +345,42 @@ export default function PublicShopPage({ slug }) {
         </div>
       </div>
 
-      {/* PRODUCT SEARCH */}
-      <div style={{ maxWidth: 1200, margin: "0 auto", padding: "20px 24px 0" }}>
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder={`Search products in ${shop?.name || "this shop"}...`}
-          aria-label="Search shop products"
-          style={{
-            width: "100%",
-            boxSizing: "border-box",
-            minHeight: 48,
-            padding: "12px 16px",
-            border: "1px solid #cbd5e1",
-            borderRadius: 10,
-            background: "#fff",
-            fontSize: 15,
-          }}
-        />
-      </div>
+      {/* EXPANDABLE PRODUCT SEARCH */}
+      {searchOpen && (
+        <div style={{
+          maxWidth: 1200,
+          margin: "0 auto",
+          padding: "16px 24px 0",
+          animation: "dkSearchReveal 180ms ease-out",
+        }}>
+          <input
+            autoFocus
+            type="search"
+            data-testid="public-shop-search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setSearchQuery("");
+                setSearchOpen(false);
+              }
+            }}
+            placeholder={`Search products in ${shop?.name || "this shop"}...`}
+            aria-label="Search shop products"
+            style={{
+              width: "100%",
+              boxSizing: "border-box",
+              minHeight: 48,
+              padding: "12px 16px",
+              border: "1px solid #cbd5e1",
+              borderRadius: 10,
+              background: "#fff",
+              fontSize: 15,
+              outlineColor: "#16a34a",
+            }}
+          />
+        </div>
+      )}
 
       {/* PRODUCTS GRID */}
       <div style={{ padding: "20px 24px 100px", maxWidth: 1200, margin: "0 auto" }}>
