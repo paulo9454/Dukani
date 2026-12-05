@@ -60,6 +60,9 @@ def _public_shop_view(shop: dict, slug: str) -> dict:
         "longitude": shop.get("longitude"),
         "phone": shop.get("phone") or shop.get("contact_phone"),
         "whatsapp_phone": shop.get("whatsapp_phone") or "",
+        "facebook_url": shop.get("facebook_url") or "",
+        "instagram_url": shop.get("instagram_url") or "",
+        "x_url": shop.get("x_url") or "",
         "subscription_plan": shop.get("subscription_plan"),
         # Payment capabilities — customer-safe (no secrets, never).
         "mpesa_configured": mpesa_configured,

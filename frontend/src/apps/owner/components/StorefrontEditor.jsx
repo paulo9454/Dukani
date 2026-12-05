@@ -9,6 +9,9 @@ export default function StorefrontEditor({ shop, onClose, onSaved }) {
     phone: "",
     whatsapp_phone: "",
     address: "",
+    facebook_url: "",
+    instagram_url: "",
+    x_url: "",
   });
 
   const [logo, setLogo] = useState(null);
@@ -29,6 +32,9 @@ export default function StorefrontEditor({ shop, onClose, onSaved }) {
       phone: shop.phone || shop.contact_phone || "",
       whatsapp_phone: shop.whatsapp_phone || "",
       address: shop.address || "",
+      facebook_url: shop.facebook_url || "",
+      instagram_url: shop.instagram_url || "",
+      x_url: shop.x_url || "",
     });
 
     setLogo(null);
@@ -73,9 +79,27 @@ export default function StorefrontEditor({ shop, onClose, onSaved }) {
         form.category.length > 80 ||
         form.phone.length > 30 ||
         form.whatsapp_phone.length > 30 ||
-        form.address.length > 300) {
+        form.address.length > 300 ||
+        form.facebook_url.length > 500 ||
+        form.instagram_url.length > 500 ||
+        form.x_url.length > 500) {
       setMessage("One or more fields exceed the allowed length.");
       return;
+    }
+
+    for (const field of ["facebook_url", "instagram_url", "x_url"]) {
+      const value = form[field].trim();
+      if (value) {
+        try {
+          const parsed = new URL(value);
+          if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
+            throw new Error("Invalid URL");
+          }
+        } catch {
+          setMessage(`Please enter a valid full URL for ${field.replace("_url", "").replace("_", " ")}.`);
+          return;
+        }
+      }
     }
 
     setSaving(true);
@@ -89,6 +113,9 @@ export default function StorefrontEditor({ shop, onClose, onSaved }) {
           phone: form.phone.trim(),
           whatsapp_phone: form.whatsapp_phone.trim(),
           address: form.address.trim(),
+          facebook_url: form.facebook_url.trim(),
+          instagram_url: form.instagram_url.trim(),
+          x_url: form.x_url.trim(),
         }
       );
 
@@ -406,6 +433,27 @@ export default function StorefrontEditor({ shop, onClose, onSaved }) {
                 rows={2}
                 style={{ ...fieldStyle, resize: "vertical" }}
               />
+            </div>
+
+            <div style={{ marginTop: 18 }}>
+              <h3 style={{ margin: "0 0 6px", fontSize: 15 }}>Social media links</h3>
+              <p style={{ margin: "0 0 12px", color: "#64748b", fontSize: 12 }}>
+                Add your shop social profile URLs. Leave unused platforms blank.
+              </p>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
+                <div>
+                  <label style={labelStyle}>Facebook URL</label>
+                  <input name="facebook_url" type="url" value={form.facebook_url} onChange={updateField} maxLength={500} placeholder="https://facebook.com/yourshop" style={fieldStyle} />
+                </div>
+                <div>
+                  <label style={labelStyle}>Instagram URL</label>
+                  <input name="instagram_url" type="url" value={form.instagram_url} onChange={updateField} maxLength={500} placeholder="https://instagram.com/yourshop" style={fieldStyle} />
+                </div>
+                <div>
+                  <label style={labelStyle}>X URL</label>
+                  <input name="x_url" type="url" value={form.x_url} onChange={updateField} maxLength={500} placeholder="https://x.com/yourshop" style={fieldStyle} />
+                </div>
+              </div>
             </div>
           </div>
 

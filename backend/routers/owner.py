@@ -9,6 +9,7 @@ import uuid
 import secrets
 from datetime import datetime, timedelta, timezone
 from pymongo.errors import DuplicateKeyError
+from urllib.parse import urlsplit
 
 router = APIRouter(prefix="/api/owner", tags=["owner"])
 
@@ -359,6 +360,9 @@ def update_store_profile(
         "address",
         "latitude",
         "longitude",
+        "facebook_url",
+        "instagram_url",
+        "x_url",
     }
 
     updates = {}
@@ -397,6 +401,9 @@ def update_store_profile(
             "phone": 30,
             "whatsapp_phone": 30,
             "address": 300,
+            "facebook_url": 500,
+            "instagram_url": 500,
+            "x_url": 500,
         }
 
         if len(value) > limits[field]:
@@ -407,6 +414,26 @@ def update_store_profile(
 
         if field == "whatsapp_phone":
             value = _normalize_whatsapp_phone(value)
+
+        if field in {"facebook_url", "instagram_url", "x_url"}:
+            if value:
+                try:
+                    parsed_url = urlsplit(value)
+                    hostname = parsed_url.hostname
+                    parsed_url.port  # Validate the port if one is supplied.
+                    valid_url = (
+                        parsed_url.scheme in {"http", "https"}
+                        and bool(hostname)
+                        and not any(char.isspace() for char in parsed_url.netloc)
+                    )
+                except ValueError:
+                    valid_url = False
+
+                if not valid_url:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"{field} must be a valid HTTP or HTTPS URL",
+                    )
 
         updates[field] = value
 
