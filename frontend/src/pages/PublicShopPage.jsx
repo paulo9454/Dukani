@@ -627,7 +627,7 @@ export default function PublicShopPage({ slug }) {
               )}
             </section>
 
-            {(shop?.facebook_url || shop?.instagram_url) && (
+            {(shop?.facebook_url || shop?.instagram_url || shop?.x_url) && (
               <section>
                 <h3 style={{ color: "#fff", fontSize: 16, margin: "0 0 12px" }}>
                   Follow Us
@@ -651,6 +651,16 @@ export default function PublicShopPage({ slug }) {
                       style={{ color: "#cbd5e1", textDecoration: "none", fontSize: 14 }}
                     >
                       Instagram
+                    </a>
+                  )}
+                  {shop?.x_url && (
+                    <a
+                      href={shop.x_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: "#cbd5e1", textDecoration: "none", fontSize: 14 }}
+                    >
+                      X
                     </a>
                   )}
                 </div>
@@ -745,13 +755,13 @@ export default function PublicShopPage({ slug }) {
             </div>
 
             {activePanel === "menu" && (
-              <div style={{ display: "grid", gap: 10 }}>
+              <div style={{ display: "grid", gap: 12 }}>
                 <button
                   type="button"
                   onClick={() => setActivePanel("categories")}
                   style={panelCategoryStyle(false)}
                 >
-                  📂 Categories
+                  ☷ Categories
                 </button>
 
                 <button
@@ -762,20 +772,61 @@ export default function PublicShopPage({ slug }) {
                   📦 Track Order
                 </button>
 
-                {shop?.phone && (
-                  <a
-                    href={`https://wa.me/${String(shop.phone).replace(/\D/g, "")}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{
-                      ...panelCategoryStyle(false),
-                      display: "block",
-                      textAlign: "center",
-                      textDecoration: "none",
-                    }}
-                  >
-                    💬 WhatsApp
-                  </a>
+                {(shop?.whatsapp_phone || shop?.facebook_url ||
+                  shop?.instagram_url || shop?.x_url) && (
+                  <div style={{
+                    borderTop: "1px solid #e2e8f0",
+                    paddingTop: 14,
+                    marginTop: 4,
+                  }}>
+                    <h3 style={{
+                      margin: "0 0 10px",
+                      fontSize: 13,
+                      color: "#64748b",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.06em",
+                    }}>
+                      Connect with us
+                    </h3>
+
+                    <div style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 8,
+                    }}>
+                      {shop?.whatsapp_phone && (
+                        <a
+                          href={`https://wa.me/${String(shop.whatsapp_phone).replace(/\D/g, "")}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={socialMenuLinkStyle}
+                        >
+                          WhatsApp
+                        </a>
+                      )}
+
+                      {shop?.facebook_url && (
+                        <a href={shop.facebook_url} target="_blank"
+                          rel="noreferrer" style={socialMenuLinkStyle}>
+                          Facebook
+                        </a>
+                      )}
+
+                      {shop?.instagram_url && (
+                        <a href={shop.instagram_url} target="_blank"
+                          rel="noreferrer" style={socialMenuLinkStyle}>
+                          Instagram
+                        </a>
+                      )}
+
+                      {shop?.x_url && (
+                        <a href={shop.x_url} target="_blank"
+                          rel="noreferrer" style={socialMenuLinkStyle}>
+                          X
+                        </a>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -1074,6 +1125,21 @@ const panelCategoryStyle = (active) => ({
   fontWeight: 650,
   cursor: "pointer",
 });
+
+const socialMenuLinkStyle = {
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  minHeight: 38,
+  padding: "8px 13px",
+  border: "1px solid #e2e8f0",
+  borderRadius: 999,
+  background: "#f8fafc",
+  color: "#0f172a",
+  fontSize: 13,
+  fontWeight: 650,
+  textDecoration: "none",
+};
 
 const shellStyle = {
   minHeight: "100vh",
