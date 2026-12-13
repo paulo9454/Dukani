@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from backend.routers import categories
-from backend.db.mongo import get_db
+from backend.db.mongo import get_db, ensure_mill_card_indexes
 from backend.services.seed import seed_full_data
 from backend.middleware.rate_limit import RateLimiterMiddleware
 from backend.middleware.security_headers import SecurityHeadersMiddleware
@@ -155,6 +155,11 @@ def docs_favicon():
 
 
 logger = logging.getLogger(__name__)
+
+@app.on_event("startup")
+def initialize_mill_card_indexes():
+    ensure_mill_card_indexes()
+    logger.info("Mill Card indexes initialized")
 
 
 @app.on_event("startup")

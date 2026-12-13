@@ -16,7 +16,7 @@ from backend.core.deps import require_roles, get_assigned_shop_ids
 from backend.db.mongo import get_db
 from backend.services.audit import audit_log
 from backend.services.credit_ledger import add_credit_ledger_entry
-from backend.services.customer_accounts import add_customer_value, ensure_account_shape
+from backend.services.customer_accounts import add_customer_value, ensure_account_shape, accept_mill_cards, accept_individual_mill_cards
 
 router = APIRouter(prefix="/api/credits", tags=["credits"])
 
@@ -394,6 +394,61 @@ def add_account_value(
     updated = db.credit_customers.find_one({"_id": credit_id})
     return {
         "transaction": tx,
+        "account": _serialize(updated),
+    }
+
+
+@router.post("/{credit_id}/accept-mill-cards")
+def accept_mill_cards_for_account(
+    credit_id: str,
+    payload: dict = Body(...),
+    user=Depends(require_roles("owner", "admin", "partner", "shopkeeper")),
+):
+    credit = _load_credit_for(user, credit_id)
+    db = get_db()
+
+    shop_id = credit.get("shop_id")
+    shop = db.shops.find_one({"_id": shop_id})
+    if not shop:
+        raise HTTPException(status_code=404, detail="Shop not found")
+
+    if shop.get("mill_cards_enabled", False) is not True:
+        raise HTTPException(status_code=400, detail="Mill cards are disabled for this shop")
+
+    cards = payload.get("cards")
+    if not isinstance(cards, list) or not cards:
+        raise HTTPException(
+            status_code=400,
+            detail="cards must be a non-empty list",
+        )
+
+    result = accept_individual_mill_cards(
+        db,
+        credit_id,
+        cards=cards,
+        card_value=shop.get("mill_card_value", 60),
+        cash_payout=shop.get("mill_card_cash_payout", 50),
+        user_id=user["_id"],
+    )
+
+    audit_log(
+        "mill_cards_accepted",
+        actor_id=user["_id"],
+        metadata={
+            "credit_id": credit_id,
+            "shop_id": shop_id,
+            "batch_id": result["batch_id"],
+            "card_count": result["card_count"],
+            "total_value": result["total_value"],
+            "debt_reduced": result["debt_reduced"],
+            "customer_credit_added": result["customer_credit_added"],
+            "submission_deadline": result["submission_deadline"],
+        },
+    )
+
+    updated = db.credit_customers.find_one({"_id": credit_id})
+    return {
+        **result,
         "account": _serialize(updated),
     }
 

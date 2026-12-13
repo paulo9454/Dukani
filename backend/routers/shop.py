@@ -168,6 +168,85 @@ def _mask(value: str | None) -> str:
     return s[:2] + "•" * (len(s) - 4) + s[-2:]
 
 
+@router.get("/{shop_id}/mill-card-settings")
+def get_mill_card_settings(
+    shop_id: str,
+    user=Depends(require_roles("owner", "admin", "partner", "shopkeeper")),
+):
+    db = get_db()
+    shop = get_shop(db, shop_id)
+    if not shop:
+        raise HTTPException(status_code=404, detail="Shop not found")
+
+    assert_shop_access(user, shop)
+
+    return {
+        "shop_id": shop_id,
+        "enabled": shop.get("mill_cards_enabled", False),
+        "card_value": shop.get("mill_card_value", 60),
+        "cash_payout": shop.get("mill_card_cash_payout", 50),
+    }
+
+
+@router.put("/{shop_id}/mill-card-settings")
+def update_mill_card_settings(
+    shop_id: str,
+    payload: dict,
+    user=Depends(require_roles("owner", "admin", "partner")),
+):
+    db = get_db()
+    shop = get_shop(db, shop_id)
+    if not shop:
+        raise HTTPException(status_code=404, detail="Shop not found")
+
+    assert_shop_access(user, shop)
+
+    updates = {}
+
+    if "enabled" in payload:
+        if type(payload["enabled"]) is not bool:
+            raise HTTPException(status_code=400, detail="enabled must be true or false")
+        updates["mill_cards_enabled"] = payload["enabled"]
+
+    if "card_value" in payload:
+        value = payload["card_value"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise HTTPException(status_code=400, detail="card_value must be greater than zero")
+        updates["mill_card_value"] = round(float(value), 2)
+
+    if "cash_payout" in payload:
+        payout = payload["cash_payout"]
+        if isinstance(payout, bool) or not isinstance(payout, (int, float)) or payout < 0:
+            raise HTTPException(status_code=400, detail="cash_payout must be zero or greater")
+        updates["mill_card_cash_payout"] = round(float(payout), 2)
+
+    current_value = updates.get(
+        "mill_card_value", shop.get("mill_card_value", 60)
+    )
+    current_payout = updates.get(
+        "mill_card_cash_payout", shop.get("mill_card_cash_payout", 50)
+    )
+
+    if current_payout > current_value:
+        raise HTTPException(
+            status_code=400,
+            detail="cash_payout cannot exceed card_value",
+        )
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    db.shops.update_one({"_id": shop_id}, {"$set": updates})
+
+    return {
+        "ok": True,
+        "shop_id": shop_id,
+        "enabled": updates.get("mill_cards_enabled", shop.get("mill_cards_enabled", False)),
+        "card_value": current_value,
+        "cash_payout": current_payout,
+    }
+
+
 @router.get("/{shop_id}/mpesa-settings")
 def get_mpesa_settings(
     shop_id: str,

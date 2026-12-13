@@ -18,6 +18,7 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
   const [filter, setFilter] = useState("open"); // open | paid | all
   const [showAdd, setShowAdd] = useState(false);
   const [historyFor, setHistoryFor] = useState(null);
+  const [millCardsFor, setMillCardsFor] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -200,6 +201,14 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
                 >
                   🕓 History
                 </button>
+                <button
+                  onClick={() => setMillCardsFor(c)}
+                  data-testid={`creditor-${c._id}-accept-mill-cards`}
+                  style={btn("#0f766e")}
+                  disabled={!c.shop_id}
+                >
+                  🪪 Accept Mill Cards
+                </button>
               </div>
             </div>
           ))}
@@ -219,6 +228,16 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
         <HistoryModal
           credit={historyFor}
           onClose={() => setHistoryFor(null)}
+        />
+      )}
+      {millCardsFor && (
+        <MillCardsModal
+          credit={millCardsFor}
+          onClose={() => setMillCardsFor(null)}
+          onAccepted={() => {
+            setMillCardsFor(null);
+            load();
+          }}
         />
       )}
     </div>
@@ -352,6 +371,274 @@ function AddExistingDebtModal({ shopId, allShops, onClose, onSaved }) {
   );
 }
 
+function MillCardsModal({ credit, onClose, onAccepted }) {
+  const [settings, setSettings] = useState(null);
+  const [settingsLoading, setSettingsLoading] = useState(true);
+  const [settingsError, setSettingsError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [rows, setRows] = useState([
+    { serial_number: "", issue_date: new Date().toISOString().slice(0, 10) },
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const res = await API.get(
+          `/api/shop/${credit.shop_id}/mill-card-settings`
+        );
+        if (!cancelled) setSettings(res.data);
+      } catch (err) {
+        if (!cancelled) {
+          setSettingsError(
+            err?.response?.data?.detail || "Could not load Mill Card settings."
+          );
+        }
+      } finally {
+        if (!cancelled) setSettingsLoading(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [credit.shop_id]);
+
+  const updateRow = (index, field, value) => {
+    setRows((current) =>
+      current.map((row, i) =>
+        i === index ? { ...row, [field]: value } : row
+      )
+    );
+  };
+
+  const addRow = () => {
+    setRows((current) => [
+      ...current,
+      { serial_number: "", issue_date: new Date().toISOString().slice(0, 10) },
+    ]);
+  };
+
+  const removeRow = (index) => {
+    setRows((current) => current.filter((_, i) => i !== index));
+  };
+
+  const cardValue = Number(settings?.card_value);
+  const cashPayout = Number(settings?.cash_payout);
+
+  const submit = async (event) => {
+    event.preventDefault();
+
+    if (!settings?.enabled) {
+      return alert("Mill Cards are not enabled for this shop.");
+    }
+
+    if (
+      !Number.isFinite(cardValue) || cardValue <= 0 ||
+      !Number.isFinite(cashPayout) || cashPayout < 0
+    ) {
+      return alert("The shop's Mill Card settings are invalid.");
+    }
+
+    const cards = rows.map((row) => ({
+      serial_number: row.serial_number.trim().toUpperCase(),
+      issue_date: row.issue_date,
+    }));
+
+    if (cards.some((card) => !card.serial_number || !card.issue_date)) {
+      return alert("Enter a serial number and issue date for every card.");
+    }
+
+    if (cards.some((card) => !/^\d{4}-\d{2}-\d{2}$/.test(card.issue_date))) {
+      return alert("Enter valid issue dates for all cards.");
+    }
+
+    const serials = cards.map((card) => card.serial_number);
+    if (new Set(serials).size !== serials.length) {
+      return alert("A serial number appears more than once in this batch.");
+    }
+
+    const totalFaceValue = cards.length * cardValue;
+    const totalConfiguredPayout = cards.length * cashPayout;
+
+    const confirmed = window.confirm(
+      `Accept ${cards.length} Mill Card(s) from ${credit.customer_name || credit.name}?\n\n` +
+      `Total face value: KES ${totalFaceValue.toLocaleString()}\n` +
+      `Configured cash payout: KES ${totalConfiguredPayout.toLocaleString()}\n\n` +
+      `This records card acceptance. It does NOT confirm that cash has been paid.`
+    );
+
+    if (!confirmed) return;
+
+    setSubmitting(true);
+    try {
+      const res = await API.post(
+        `/api/credits/${credit._id}/accept-mill-cards`,
+        { cards }
+      );
+
+      const result = res.data || {};
+      const deadline = result.submission_deadline
+        ? new Date(result.submission_deadline).toLocaleString("en-KE", { timeZone: "Africa/Nairobi" })
+        : "See accepted batch details";
+
+      alert(
+        `Mill Cards accepted successfully.\n\n` +
+        `Cards: ${cards.length}\n` +
+        `Face value: KES ${totalFaceValue.toLocaleString()}\n` +
+        `Batch: ${result.batch_id || "Accepted"}\n` +
+        `Submission deadline: ${deadline}\n\n` +
+        `Configured cash payout is not a payment confirmation.`
+      );
+
+      onAccepted();
+    } catch (err) {
+      alert(
+        err?.response?.data?.detail ||
+        "Failed to accept Mill Cards. Check the serial numbers and try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      onClose={submitting ? () => {} : onClose}
+      title={`🪪 Accept Mill Cards — ${credit.customer_name || credit.name}`}
+    >
+      {settingsLoading ? (
+        <p>Loading shop Mill Card settings…</p>
+      ) : settingsError ? (
+        <p style={{ color: "#b91c1c" }}>{settingsError}</p>
+      ) : !settings?.enabled ? (
+        <p style={{ color: "#b91c1c" }}>
+          Mill Cards are disabled for this shop.
+        </p>
+      ) : (
+        <form onSubmit={submit}>
+          <div style={{
+            background: "#f0fdfa",
+            border: "1px solid #99f6e4",
+            borderRadius: 8,
+            padding: 12,
+            marginBottom: 14,
+            fontSize: 13,
+          }}>
+            <div>Face value per card: <b>KES {cardValue.toLocaleString()}</b></div>
+            <div>Configured cash payout per card: <b>KES {cashPayout.toLocaleString()}</b></div>
+            <div style={{ color: "#0f766e", marginTop: 5 }}>
+              Card value is applied to outstanding debt first, then customer balance.
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gap: 12 }}>
+            {rows.map((row, index) => (
+              <div
+                key={index}
+                style={{
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 8,
+                  padding: 10,
+                }}
+              >
+                <div style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginBottom: 8,
+                }}>
+                  <b style={{ fontSize: 13 }}>Card {index + 1}</b>
+                  {rows.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removeRow(index)}
+                      style={btn("#b91c1c")}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+
+                <Field label="Physical card serial number">
+                  <input
+                    required
+                    value={row.serial_number}
+                    onChange={(e) =>
+                      updateRow(index, "serial_number", e.target.value)
+                    }
+                    placeholder="e.g. MC001"
+                    style={textInput}
+                    autoComplete="off"
+                  />
+                </Field>
+
+                <Field label="Card issue date">
+                  <input
+                    required
+                    type="date"
+                    value={row.issue_date}
+                    onChange={(e) =>
+                      updateRow(index, "issue_date", e.target.value)
+                    }
+                    style={textInput}
+                  />
+                </Field>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={addRow}
+            style={{ ...btn("#475569"), marginTop: 10 }}
+          >
+            + Add another card
+          </button>
+
+          <div style={{
+            marginTop: 14,
+            padding: 10,
+            background: "#f8fafc",
+            borderRadius: 8,
+            fontSize: 13,
+          }}>
+            <b>{rows.length} card(s)</b>
+            <div>Total face value: KES {(rows.length * cardValue).toLocaleString()}</div>
+            <div>Configured payout: KES {(rows.length * cashPayout).toLocaleString()}</div>
+          </div>
+
+          <p style={{ fontSize: 12, color: "#92400e", marginTop: 12 }}>
+            Acceptance transfers responsibility for submitting the physical
+            cards to the shop. This form does not record an actual cash payout.
+          </p>
+
+          <div style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            gap: 8,
+            marginTop: 16,
+          }}>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              style={btn("#64748b", submitting)}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              style={btn("#0f766e", submitting)}
+            >
+              {submitting ? "Accepting…" : "Confirm Card Acceptance"}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
 function HistoryModal({ credit, onClose }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -361,7 +648,7 @@ function HistoryModal({ credit, onClose }) {
       try {
         const res = await API.get(`/api/credits/${credit._id}/transactions`);
         if (!cancel) setRows(Array.isArray(res.data) ? res.data : []);
-      } catch (err) {
+      } catch {
         if (!cancel) setRows([]);
       } finally {
         if (!cancel) setLoading(false);

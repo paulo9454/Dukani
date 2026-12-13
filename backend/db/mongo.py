@@ -28,6 +28,27 @@ def get_client():
 def get_db():
     db = get_client()[settings.db_name]
     return db
+def ensure_mill_card_indexes():
+    """
+    Ensure physical mill-card serial numbers are globally unique.
+    """
+    db = get_db()
+
+    db.mill_cards.create_index(
+        [("serial_number", 1)],
+        unique=True,
+        name="unique_mill_card_serial_number",
+    )
+
+    db.mill_cards.create_index(
+        [("account_id", 1), ("accepted_at", -1)],
+        name="mill_cards_account_accepted_at",
+    )
+
+    db.mill_cards.create_index(
+        [("shop_id", 1), ("status", 1)],
+        name="mill_cards_shop_status",
+    )
 
 
 def reset_db():
@@ -44,6 +65,9 @@ def reset_db():
         "subscriptions",
         "trial_device_claims",
         "credit_customers",
+        "customer_account_transactions",
+        "mill_cards",
+        "credit_ledger",
         "credit_payments_history",
         "damaged_stock",
         "suppliers",
