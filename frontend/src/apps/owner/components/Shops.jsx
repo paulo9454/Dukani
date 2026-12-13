@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import API from "../../../api/client";
 import { createOwnerShop } from "../../../api/shops";
 import MPesaSettingsModal from "../../../components/MPesaSettingsModal";
+import MillCardSettingsModal from "../../../components/MillCardSettingsModal";
 import StorefrontEditor from "./StorefrontEditor";
 import { shareOnWhatsApp, copyShopLink } from "../../../utils/share";
 import { toast } from "../../../utils/toast";
@@ -42,6 +43,7 @@ function Shops({ search = "" }) {
   const [shops, setShops] = useState([]);
   const [loading, setLoading] = useState(false);
   const [mpesaShop, setMpesaShop] = useState(null);
+  const [millCardShop, setMillCardShop] = useState(null);
   const [storefrontShop, setStorefrontShop] = useState(null);
 
   // =========================
@@ -469,6 +471,21 @@ function Shops({ search = "" }) {
                       })()}
                     </button>
                     <button
+                      data-testid={`mill-card-settings-btn-${shop._id}`}
+                      onClick={() => setMillCardShop(shop)}
+                      style={{
+                        background: "#0f766e",
+                        color: "white",
+                        border: "none",
+                        padding: "8px 12px",
+                        cursor: "pointer",
+                        borderRadius: 6,
+                        fontWeight: 600,
+                      }}
+                    >
+                      🪪 Mill Card settings
+                    </button>
+                    <button
                       onClick={() => deleteShop(shop._id)}
                       style={{
                         background: "transparent",
@@ -494,6 +511,12 @@ function Shops({ search = "" }) {
         open={!!mpesaShop}
         shop={mpesaShop}
         onClose={() => setMpesaShop(null)}
+        onSaved={loadShops}
+      />
+      <MillCardSettingsModal
+        open={!!millCardShop}
+        shop={millCardShop}
+        onClose={() => setMillCardShop(null)}
         onSaved={loadShops}
       />
       <StorefrontEditor
