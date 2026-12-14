@@ -33,8 +33,7 @@ def add_account(db, **overrides):
         "total_amount": 100,
         "amount_paid": 80,
         "customer_balance": 0,
-        "voucher_balance": 15,
-        "voucher_count": 2,
+        "mill_card_balance": 0,
     }
     account.update(overrides)
     db.credit_customers.insert_one(account)
@@ -52,9 +51,9 @@ def test_mill_cards_reduce_debt_first(mill_card_db):
 
     assert result["total_value"] == 60
     assert result["debt_reduced"] == 20
-    assert result["customer_credit_added"] == 40
+    assert result["mill_card_credit_added"] == 40
     assert result["debt_balance"] == 0
-    assert result["customer_balance"] == 40
+    assert result["mill_card_balance"] == 40
     assert account["balance"] == 0
     assert account["amount_paid"] == 100
     assert account["status"] == "paid"
@@ -70,20 +69,23 @@ def test_multiple_cards_apply_configured_face_value(mill_card_db):
 
     assert result["total_value"] == 140
     assert result["debt_reduced"] == 100
-    assert result["customer_credit_added"] == 40
+    assert result["mill_card_credit_added"] == 40
     assert result["debt_balance"] == 0
-    assert result["customer_balance"] == 50
+    assert result["mill_card_balance"] == 40
+    account = db.credit_customers.find_one({"_id": "account-001"})
+    assert account["customer_balance"] == 10
 
 
-def test_mill_cards_do_not_change_legacy_voucher_balance(mill_card_db):
+def test_mill_card_excess_does_not_change_customer_balance(mill_card_db):
     db = mill_card_db
-    add_account(db)
+    add_account(db, debt_balance=0, balance=0, customer_balance=25)
 
-    accept_mill_cards(db, "account-001", card_count=1, card_value=60)
+    result = accept_mill_cards(db, "account-001", card_count=1, card_value=60)
 
     account = db.credit_customers.find_one({"_id": "account-001"})
-    assert account["voucher_balance"] == 15
-    assert account["voucher_count"] == 2
+    assert result["mill_card_credit_added"] == 60
+    assert account["mill_card_balance"] == 60
+    assert account["customer_balance"] == 25
 
 
 def test_mill_card_acceptance_records_one_transaction(mill_card_db):
@@ -165,7 +167,7 @@ def test_individual_mill_cards_accept_multiple_cards(mill_card_db):
     assert result["card_count"] == 3
     assert result["total_value"] == 180
     assert result["debt_reduced"] == 20
-    assert result["customer_credit_added"] == 160
+    assert result["mill_card_credit_added"] == 160
     assert len(saved_cards) == 3
     assert [card["serial_number"] for card in saved_cards] == [
         "MC001", "MC002", "MC003"

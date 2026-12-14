@@ -5,7 +5,10 @@ from backend.services.customer_accounts import apply_credit_sale_to_account
 from backend.services.receipt import build_receipt
 from backend.services.audit import audit_log
 from backend.services.subscription_service import get_subscription
-from backend.services.inventory import commit_order_reservation
+from backend.services.inventory import (
+    commit_order_reservation,
+    restore_order_stock,
+)
 from datetime import datetime, timezone
 import uuid
 
@@ -390,6 +393,11 @@ def checkout_pos(
         if not account:
             raise HTTPException(404, "Customer account not found for this shop")
 
+        shop = db.shops.find_one({"_id": shop_id})
+        mill_cards_enabled = (
+            shop is not None and shop.get("mill_cards_enabled") is True
+        )
+
     scope = {
         "shop_id": shop_id,
         "operator_id": operator["_id"],
@@ -397,7 +405,23 @@ def checkout_pos(
     }
 
     if existing := ensure_idempotency(scope, idempotency_key):
-        return existing
+        return {
+            "receipt_number": existing.get("receipt_number"),
+            "order_id": existing["_id"],
+            "cashier": {
+                "id": existing.get("created_by"),
+                "name": operator.get("email", "POS User"),
+            },
+            "items": existing.get("items", []),
+            "subtotal": existing.get("subtotal", 0),
+            "tax": existing.get("tax", 0),
+            "discount": existing.get("discount", 0),
+            "total": existing.get("total", 0),
+            "profit": existing.get("profit", 0),
+            "payment_status": existing.get("payment_status"),
+            "status": existing.get("status"),
+            "customer_account": existing.get("customer_account"),
+        }
 
     total_base = 0
     total_profit = 0
@@ -507,9 +531,11 @@ def checkout_pos(
     status = "paid" if payment_status == "confirmed" else "created"
 
     order_id = str(uuid.uuid4())
+    receipt_number = str(uuid.uuid4())[:8]
 
     order = {
         "_id": order_id,
+        "receipt_number": receipt_number,
         "shop_id": shop_id,
         "items": order_items,
         "subtotal": round2(total_base),
@@ -534,13 +560,73 @@ def checkout_pos(
 
     customer_account_result = None
     if payment_method == "credit":
-        customer_account_result = apply_credit_sale_to_account(
-            db,
-            credit_customer_id,
-            round2(total),
-            order_id,
-            user_id=operator["_id"],
-        )
+        try:
+            customer_account_result = apply_credit_sale_to_account(
+                db,
+                credit_customer_id,
+                round2(total),
+                order_id,
+                user_id=operator["_id"],
+                mill_cards_enabled=mill_cards_enabled,
+            )
+        except Exception as account_error:
+            # Record failure before restoring stock.
+            failure_update = db.orders.update_one(
+                {
+                    "_id": order_id,
+                    "payment_status": "pending",
+                    "reservation_committed": {"$ne": True},
+                    "inventory_resolution": {"$exists": False},
+                },
+                {
+                    "$set": {
+                        "credit_customer_id": credit_customer_id,
+                        "payment_status": "failed",
+                        "status": "cancelled",
+                        "status_updated_at": now(),
+                        "checkout_failure": {
+                            "stage": "customer_account_application",
+                            "error_type": type(account_error).__name__,
+                            "occurred_at": now(),
+                        },
+                    }
+                },
+            )
+
+            if not failure_update.matched_count:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Credit checkout failed, but the order state changed "
+                        f"before recovery. Order ID: {order_id}. "
+                        "Check the order and inventory before retrying."
+                    ),
+                ) from account_error
+
+            try:
+                stock_restored = restore_order_stock(order_id)
+            except Exception as restore_error:
+                raise HTTPException(
+                    status_code=500,
+                    detail=(
+                        "Credit checkout failed and stock restoration needs "
+                        f"attention. Order ID: {order_id}. "
+                        f"Restoration error: {type(restore_error).__name__}"
+                    ),
+                ) from account_error
+
+            if not stock_restored:
+                raise HTTPException(
+                    status_code=500,
+                    detail=(
+                        "Credit checkout failed and stock restoration is "
+                        f"incomplete. Order ID: {order_id}. "
+                        "Resolve the inventory issue before retrying."
+                    ),
+                ) from account_error
+
+            raise
+
         db.orders.update_one(
             {"_id": order_id},
             {"$set": {
@@ -561,8 +647,6 @@ def checkout_pos(
             "profit": total_profit,
         },
     )
-
-    receipt_number = str(uuid.uuid4())[:8]
 
     return {
         "receipt_number": receipt_number,

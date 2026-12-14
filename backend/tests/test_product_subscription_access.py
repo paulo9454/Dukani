@@ -475,3 +475,68 @@ def test_expired_owner_can_request_restock_and_link_supplier(
     saved_product = db.products.find_one({"_id": product_id})
     assert saved_product["stock"] == 10
 
+
+
+
+def test_mill_card_settings(client, owner_token, expired_shop):
+    db = get_db()
+    original_shop = db.shops.find_one({"_id": expired_shop})
+    fields = [
+        "mill_cards_enabled",
+        "mill_card_value",
+        "mill_card_cash_payout",
+    ]
+    original = {field: original_shop.get(field) for field in fields}
+
+    try:
+        db.shops.update_one(
+            {"_id": expired_shop},
+            {"$unset": {field: "" for field in fields}},
+        )
+
+        url = f"/api/shop/{expired_shop}/mill-card-settings"
+        headers = auth(owner_token)
+
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["enabled"] is False
+        assert response.json()["card_value"] == 60
+        assert response.json()["cash_payout"] == 50
+
+        response = client.put(
+            url,
+            headers=headers,
+            json={"enabled": True, "card_value": 70, "cash_payout": 55},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["enabled"] is True
+        assert response.json()["card_value"] == 70
+        assert response.json()["cash_payout"] == 55
+
+        for invalid_payload in (
+            {"enabled": "yes"},
+            {"card_value": 0},
+            {"cash_payout": -1},
+            {"card_value": 40, "cash_payout": 50},
+        ):
+            response = client.put(url, headers=headers, json=invalid_payload)
+            assert response.status_code == 400, response.text
+
+    finally:
+        restore = {
+            field: value
+            for field, value in original.items()
+            if value is not None
+        }
+        unset = {
+            field: ""
+            for field, value in original.items()
+            if value is None
+        }
+        update = {}
+        if restore:
+            update["$set"] = restore
+        if unset:
+            update["$unset"] = unset
+        if update:
+            db.shops.update_one({"_id": expired_shop}, update)

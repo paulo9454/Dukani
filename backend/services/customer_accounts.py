@@ -6,7 +6,7 @@ import uuid
 from fastapi import HTTPException
 
 
-VALUE_SOURCES = {"cash_deposit", "mpesa_deposit", "voucher_deposit", "adjustment"}
+VALUE_SOURCES = {"cash_deposit", "mpesa_deposit", "adjustment"}
 
 
 def now_iso() -> str:
@@ -40,35 +40,21 @@ def round2(value) -> float:
 
 
 def ensure_account_shape(db, account: dict, session=None) -> dict:
-    """
-    Backward-compatible customer account shape.
-
-    Existing records may only have:
-      balance, total_amount, amount_paid
-
-    New model adds:
-      debt_balance
-      customer_balance
-      voucher_balance
-      voucher_count
-    """
+    """Ensure a customer account has the current account fields."""
     if not account:
         return account
 
-    debt_balance = round2(account.get("debt_balance", account.get("balance", 0)))
-    customer_balance = round2(account.get("customer_balance", 0))
-    voucher_balance = round2(account.get("voucher_balance", 0))
-    voucher_count = float(account.get("voucher_count", 0) or 0)
-
     patch = {}
+
     if "debt_balance" not in account:
-        patch["debt_balance"] = debt_balance
+        patch["debt_balance"] = round2(account.get("balance", 0))
+
     if "customer_balance" not in account:
-        patch["customer_balance"] = customer_balance
-    if "voucher_balance" not in account:
-        patch["voucher_balance"] = voucher_balance
-    if "voucher_count" not in account:
-        patch["voucher_count"] = voucher_count
+        patch["customer_balance"] = 0.0
+
+    if "mill_card_balance" not in account:
+        patch["mill_card_balance"] = 0.0
+
     if "account_type" not in account:
         patch["account_type"] = "customer_account"
 
@@ -76,7 +62,9 @@ def ensure_account_shape(db, account: dict, session=None) -> dict:
         patch["updated_at"] = now_iso()
         kwargs = {"session": session} if session is not None else {}
         db.credit_customers.update_one(
-            {"_id": account["_id"]}, {"$set": patch}, **kwargs
+            {"_id": account["_id"]},
+            {"$set": patch},
+            **kwargs,
         )
         account.update(patch)
 
@@ -121,15 +109,9 @@ def add_customer_value(
     amount: float,
     source: str,
     user_id: str | None = None,
-    voucher_count: float | None = None,
-    voucher_value: float | None = None,
     description: str | None = None,
 ):
-    """
-    Adds stored value to a customer account.
-
-    Voucher is not a POS payment method. Voucher deposits become stored value.
-    """
+    """Add cash or M-Pesa stored value to a customer account."""
     if source not in VALUE_SOURCES:
         raise HTTPException(status_code=400, detail="Invalid customer value source")
 
@@ -140,22 +122,19 @@ def add_customer_value(
     account = db.credit_customers.find_one({"_id": account_id})
     if not account:
         raise HTTPException(status_code=404, detail="Customer account not found")
+
     account = ensure_account_shape(db, account)
 
-    field = "voucher_balance" if source == "voucher_deposit" else "customer_balance"
-
-    update = {
-        "$inc": {field: amount},
-        "$set": {
-            "updated_at": now_iso(),
-            "account_type": "customer_account",
+    db.credit_customers.update_one(
+        {"_id": account_id},
+        {
+            "$inc": {"customer_balance": amount},
+            "$set": {
+                "updated_at": now_iso(),
+                "account_type": "customer_account",
+            },
         },
-    }
-
-    if source == "voucher_deposit" and voucher_count:
-        update["$inc"]["voucher_count"] = float(voucher_count)
-
-    db.credit_customers.update_one({"_id": account_id}, update)
+    )
 
     return create_account_transaction(
         db,
@@ -165,11 +144,9 @@ def add_customer_value(
         user_id=user_id,
         source=source,
         description=description,
-        metadata={
-            "voucher_count": voucher_count,
-            "voucher_value": voucher_value,
-        },
+        metadata={},
     )
+
 
 def _run_account_transaction(db, operation):
     session_context = (
@@ -198,8 +175,8 @@ def _accept_mill_cards_in_transaction(
     """
     Accept company-issued mill cards against a customer's shop account.
 
-    Outstanding debt is reduced first. Any excess becomes ordinary
-    customer credit. Legacy voucher balances are never changed.
+    Outstanding debt is reduced first. Any excess becomes Mill Card
+    account value, separate from stored cash.
     """
     import math
 
@@ -231,14 +208,16 @@ def _accept_mill_cards_in_transaction(
     account = ensure_account_shape(db, account, session=session)
 
     debt_before = round2(account.get("debt_balance", account.get("balance", 0)))
-    customer_balance_before = round2(account.get("customer_balance", 0))
+    mill_card_balance_before = round2(account.get("mill_card_balance", 0))
     amount_paid_before = round2(account.get("amount_paid", 0))
 
     debt_reduced = round2(min(debt_before, total_value))
-    customer_credit_added = round2(total_value - debt_reduced)
+    mill_card_credit_added = round2(total_value - debt_reduced)
 
     debt_after = round2(debt_before - debt_reduced)
-    customer_balance_after = round2(customer_balance_before + customer_credit_added)
+    mill_card_balance_after = round2(
+        mill_card_balance_before + mill_card_credit_added
+    )
 
     # Preserve legacy repayment compatibility. For older records without
     # total_amount, reconstruct it from the current debt and amount_paid.
@@ -250,7 +229,7 @@ def _accept_mill_cards_in_transaction(
     update_filter = {
         "_id": account_id,
         "debt_balance": debt_before,
-        "customer_balance": customer_balance_before,
+        "mill_card_balance": mill_card_balance_before,
     }
 
     if "amount_paid" in account:
@@ -264,7 +243,7 @@ def _accept_mill_cards_in_transaction(
             "$set": {
                 "debt_balance": debt_after,
                 "balance": debt_after,
-                "customer_balance": customer_balance_after,
+                "mill_card_balance": mill_card_balance_after,
                 "total_amount": total_amount,
                 "amount_paid": amount_paid_after,
                 "status": "paid" if debt_after <= 0 else "open",
@@ -294,9 +273,9 @@ def _accept_mill_cards_in_transaction(
             "card_value": card_value,
             "total_value": total_value,
             "debt_reduced": debt_reduced,
-            "customer_credit_added": customer_credit_added,
+            "mill_card_credit_added": mill_card_credit_added,
             "debt_balance_after": debt_after,
-            "customer_balance_after": customer_balance_after,
+            "mill_card_balance_after": mill_card_balance_after,
         },
         session=session,
     )
@@ -307,9 +286,9 @@ def _accept_mill_cards_in_transaction(
         "card_value": card_value,
         "total_value": total_value,
         "debt_reduced": debt_reduced,
-        "customer_credit_added": customer_credit_added,
+        "mill_card_credit_added": mill_card_credit_added,
         "debt_balance": debt_after,
-        "customer_balance": customer_balance_after,
+        "mill_card_balance": mill_card_balance_after,
     }
 
 
@@ -517,77 +496,181 @@ def apply_credit_sale_to_account(
     sale_total: float,
     order_id: str,
     user_id: str | None = None,
+    mill_cards_enabled: bool = False,
 ):
     """
-    POS credit checkout rule:
-      1. Use customer_balance first.
-      2. Use voucher_balance second.
-      3. Only the remaining amount becomes debt.
+    Apply a POS credit sale atomically to a customer account.
+
+    When Mill Cards are enabled:
+      1. Use Mill Card balance first.
+      2. Use customer cash/M-Pesa balance second.
+      3. Add the remainder to debt.
+
+    When disabled, Mill Card balance remains untouched.
     """
+    from pymongo.errors import DuplicateKeyError
+
     sale_total = round2(sale_total)
     if sale_total <= 0:
-        raise HTTPException(status_code=400, detail="Sale total must be greater than 0")
+        raise HTTPException(
+            status_code=400,
+            detail="Sale total must be greater than 0",
+        )
 
-    account = db.credit_customers.find_one({"_id": account_id})
-    if not account:
-        raise HTTPException(status_code=404, detail="Customer account not found")
-    account = ensure_account_shape(db, account)
+    def existing_result(existing_tx):
+        if round2(existing_tx.get("amount", 0)) != sale_total:
+            raise HTTPException(
+                status_code=409,
+                detail="Order ID has already been used with a different sale amount",
+            )
 
-    customer_balance = round2(account.get("customer_balance", 0))
-    voucher_balance = round2(account.get("voucher_balance", 0))
-    debt_balance = round2(account.get("debt_balance", account.get("balance", 0)))
+        metadata = existing_tx.get("metadata") or {}
+        return {
+            "sale_total": sale_total,
+            "mill_card_balance_used": round2(
+                metadata.get("mill_card_balance_used", 0)
+            ),
+            "customer_balance_used": round2(
+                metadata.get("customer_balance_used", 0)
+            ),
+            "debt_added": round2(metadata.get("debt_added", 0)),
+            "debt_balance": round2(metadata.get("debt_balance_after", 0)),
+            "mill_card_balance": round2(
+                metadata.get("mill_card_balance_after", 0)
+            ),
+            "customer_balance": round2(
+                metadata.get("customer_balance_after", 0)
+            ),
+        }
 
-    used_customer_balance = min(customer_balance, sale_total)
-    remaining = round2(sale_total - used_customer_balance)
+    def operation(session):
+        kwargs = {"session": session} if session is not None else {}
 
-    used_voucher_balance = min(voucher_balance, remaining)
-    remaining = round2(remaining - used_voucher_balance)
+        existing_tx = db.customer_account_transactions.find_one(
+            {
+                "type": "pos_credit_sale",
+                "metadata.order_id": order_id,
+            },
+            **kwargs,
+        )
 
-    new_customer_balance = round2(customer_balance - used_customer_balance)
-    new_voucher_balance = round2(voucher_balance - used_voucher_balance)
-    new_debt_balance = round2(debt_balance + remaining)
+        if existing_tx:
+            return existing_result(existing_tx)
 
-    status = "paid" if new_debt_balance <= 0 else "open"
+        account = db.credit_customers.find_one(
+            {"_id": account_id},
+            **kwargs,
+        )
+        if not account:
+            raise HTTPException(
+                status_code=404,
+                detail="Customer account not found",
+            )
 
-    db.credit_customers.update_one(
-        {"_id": account_id},
-        {"$set": {
+        account = ensure_account_shape(db, account, session=session)
+
+        mill_card_balance = round2(account.get("mill_card_balance", 0))
+        customer_balance = round2(account.get("customer_balance", 0))
+        debt_balance = round2(
+            account.get("debt_balance", account.get("balance", 0))
+        )
+
+        used_mill_card_balance = 0.0
+        if mill_cards_enabled is True:
+            used_mill_card_balance = round2(
+                min(mill_card_balance, sale_total)
+            )
+
+        remaining = round2(sale_total - used_mill_card_balance)
+
+        used_customer_balance = round2(
+            min(customer_balance, remaining)
+        )
+        remaining = round2(remaining - used_customer_balance)
+
+        new_mill_card_balance = round2(
+            mill_card_balance - used_mill_card_balance
+        )
+        new_customer_balance = round2(
+            customer_balance - used_customer_balance
+        )
+        new_debt_balance = round2(debt_balance + remaining)
+
+        update_filter = {
+            "_id": account_id,
+            "debt_balance": debt_balance,
+            "customer_balance": customer_balance,
+        }
+
+        update_fields = {
             "customer_balance": new_customer_balance,
-            "voucher_balance": new_voucher_balance,
             "debt_balance": new_debt_balance,
-            "balance": new_debt_balance,  # legacy compatibility
-            "status": status,
+            "balance": new_debt_balance,
+            "status": "paid" if new_debt_balance <= 0 else "open",
             "updated_at": now_iso(),
             "account_type": "customer_account",
-        }},
-    )
+        }
 
-    create_account_transaction(
-        db,
-        account,
-        "pos_credit_sale",
-        sale_total,
-        user_id=user_id,
-        source="pos",
-        description="POS credit sale",
-        metadata={
+        if mill_cards_enabled is True:
+            update_filter["mill_card_balance"] = mill_card_balance
+            update_fields["mill_card_balance"] = new_mill_card_balance
+
+        result = db.credit_customers.update_one(
+            update_filter,
+            {"$set": update_fields},
+            **kwargs,
+        )
+
+        if result.matched_count != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Customer account changed during checkout. Refresh and retry.",
+            )
+
+        metadata = {
             "order_id": order_id,
             "sale_total": sale_total,
+            "mill_card_balance_used": used_mill_card_balance,
             "customer_balance_used": used_customer_balance,
-            "voucher_balance_used": used_voucher_balance,
             "debt_added": remaining,
             "debt_balance_after": new_debt_balance,
+            "mill_card_balance_after": new_mill_card_balance,
             "customer_balance_after": new_customer_balance,
-            "voucher_balance_after": new_voucher_balance,
-        },
-    )
+        }
 
-    return {
-        "sale_total": sale_total,
-        "customer_balance_used": used_customer_balance,
-        "voucher_balance_used": used_voucher_balance,
-        "debt_added": remaining,
-        "debt_balance": new_debt_balance,
-        "customer_balance": new_customer_balance,
-        "voucher_balance": new_voucher_balance,
-    }
+        create_account_transaction(
+            db,
+            account,
+            "pos_credit_sale",
+            sale_total,
+            user_id=user_id,
+            source="pos",
+            description="POS credit sale",
+            metadata=metadata,
+            session=session,
+        )
+
+        return {
+            "sale_total": sale_total,
+            "mill_card_balance_used": used_mill_card_balance,
+            "customer_balance_used": used_customer_balance,
+            "debt_added": remaining,
+            "debt_balance": new_debt_balance,
+            "mill_card_balance": new_mill_card_balance,
+            "customer_balance": new_customer_balance,
+        }
+
+    try:
+        return _run_account_transaction(db, operation)
+    except DuplicateKeyError:
+        # The unique POS order index protects simultaneous requests.
+        # A competing request may have committed this order first.
+        existing_tx = db.customer_account_transactions.find_one(
+            {
+                "type": "pos_credit_sale",
+                "metadata.order_id": order_id,
+            }
+        )
+        if existing_tx:
+            return existing_result(existing_tx)
+        raise

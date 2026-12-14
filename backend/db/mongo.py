@@ -51,6 +51,17 @@ def ensure_mill_card_indexes():
     )
 
 
+
+    db.customer_account_transactions.create_index(
+        [("type", 1), ("metadata.order_id", 1)],
+        unique=True,
+        partialFilterExpression={
+            "type": "pos_credit_sale",
+            "metadata.order_id": {"$type": "string"},
+        },
+        name="unique_pos_credit_order",
+    )
+
 def reset_db():
     db = get_db()
 

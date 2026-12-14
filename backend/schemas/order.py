@@ -1,7 +1,8 @@
 from pydantic import BaseModel, Field
 from typing import List, Literal, Optional
 
-PaymentMethod = Literal["cash", "credit", "mpesa", "card", "paystack"]
+OnlinePaymentMethod = Literal["cash", "mpesa", "card", "paystack"]
+POSPaymentMethod = Literal["cash", "credit", "mpesa", "card", "paystack"]
 
 
 class CartItemInput(BaseModel):
@@ -17,7 +18,7 @@ class CartItemInput(BaseModel):
 class CheckoutRequest(BaseModel):
     idempotency_key: Optional[str] = Field(default=None, min_length=4)
     payment_provider: str
-    payment_method: PaymentMethod = "card"
+    payment_method: OnlinePaymentMethod = "card"
     payment_meta: Optional[dict] = None
 
 
@@ -30,7 +31,7 @@ class POSCheckoutRequest(BaseModel):
     items: List[CartItemInput]
     payment_provider: str
     idempotency_key: Optional[str] = Field(default=None, min_length=4)
-    payment_method: PaymentMethod = "cash"
+    payment_method: POSPaymentMethod = "cash"
     discount: float = Field(default=0, ge=0)
     tax_percent: float = Field(default=0, ge=0)
     payment_meta: Optional[dict] = None

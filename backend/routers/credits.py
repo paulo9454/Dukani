@@ -327,8 +327,6 @@ def transactions(
                 "type": 1,
                 "amount": 1,
                 "signed_amount": 1,
-                "voucher_count": 1,
-                "voucher_value": 1,
                 "description": 1,
                 "date": 1,
                 "running_balance": 1,
@@ -344,7 +342,7 @@ def transactions(
 
 
 # =========================================================
-# 🧾 CUSTOMER ACCOUNT VALUE — cash/mpesa/voucher deposits
+# 🧾 CUSTOMER ACCOUNT VALUE — cash/mpesa deposits
 # =========================================================
 @router.post("/{credit_id}/account-value")
 def add_account_value(
@@ -359,25 +357,12 @@ def add_account_value(
     source = payload.get("source")
     amount = payload.get("amount")
 
-    # Voucher deposits can calculate amount from voucher_count × voucher_value.
-    voucher_count = payload.get("voucher_count")
-    voucher_value = payload.get("voucher_value")
-    if source == "voucher_deposit" and not amount:
-        try:
-            amount = float(voucher_count or 0) * float(voucher_value or 0)
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="voucher_count and voucher_value must be numbers")
-        if amount <= 0:
-            raise HTTPException(status_code=400, detail="Voucher amount must be greater than 0")
-
     tx = add_customer_value(
         db,
         credit_id,
         amount=amount,
         source=source,
         user_id=user["_id"],
-        voucher_count=voucher_count,
-        voucher_value=voucher_value,
         description=(payload.get("description") or "").strip() or None,
     )
 
@@ -441,7 +426,7 @@ def accept_mill_cards_for_account(
             "card_count": result["card_count"],
             "total_value": result["total_value"],
             "debt_reduced": result["debt_reduced"],
-            "customer_credit_added": result["customer_credit_added"],
+            "mill_card_credit_added": result["mill_card_credit_added"],
             "submission_deadline": result["submission_deadline"],
         },
     )

@@ -30,6 +30,11 @@ const [activeCategory, setActiveCategory] = useState("all");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [creditors, setCreditors] = useState([]);
   const [creditor, setCreditor] = useState(null);
+  const [millCardSettings, setMillCardSettings] = useState({
+    enabled: false,
+    card_value: 60,
+    cash_payout: 50,
+  });
   const [mpesaPhone, setMpesaPhone] = useState("");
   const [creditFormOpen, setCreditFormOpen] = useState(false);
 const [newCreditor, setNewCreditor] = useState({
@@ -74,6 +79,26 @@ const loadCategories = useCallback(async () => {
     }
   }, [activeShopId]);
 
+  const loadMillCardSettings = useCallback(async () => {
+    try {
+      const res = await API.get(
+        `/api/shop/${activeShopId}/mill-card-settings`
+      );
+      setMillCardSettings({
+        enabled: res.data?.enabled === true,
+        card_value: Number(res.data?.card_value ?? 60),
+        cash_payout: Number(res.data?.cash_payout ?? 50),
+      });
+    } catch (err) {
+      console.error("Failed to load Mill Card settings:", err);
+      setMillCardSettings({
+        enabled: false,
+        card_value: 60,
+        cash_payout: 50,
+      });
+    }
+  }, [activeShopId]);
+
   useEffect(() => {
   if (!activeShopId) return;
 
@@ -81,6 +106,7 @@ const loadCategories = useCallback(async () => {
   loadProducts();
   loadCreditors();
   loadCategories();
+  loadMillCardSettings();
 
   // 🔹 Clear any old interval first
   if (intervalRef.current) {
@@ -96,7 +122,7 @@ const loadCategories = useCallback(async () => {
     clearInterval(intervalRef.current);
     intervalRef.current = null;
   };
-}, [activeShopId]);
+}, [activeShopId, loadProducts, loadCreditors, loadCategories, loadMillCardSettings]);
   const filteredProducts = useMemo(() => {
   let result = products;
 
@@ -336,28 +362,27 @@ if (paymentMethod === "cash" && Number(cashReceived) < subtotal) {
   const customerBalance = creditor
     ? Number(creditor.customer_balance ?? 0)
     : 0;
-  const voucherBalance = creditor
-    ? Number(creditor.voucher_balance ?? 0)
+  const millCardBalance = creditor
+    ? Number(creditor.mill_card_balance ?? 0)
     : 0;
-  const voucherCount = creditor
-    ? Number(creditor.voucher_count ?? 0)
-    : 0;
-
+  const projectedMillCardUsed =
+    paymentMethod === "credit" && creditor && millCardSettings.enabled
+      ? Math.min(millCardBalance, subtotal)
+      : 0;
+  const projectedAfterMillCard =
+    paymentMethod === "credit" && creditor
+      ? Math.max(subtotal - projectedMillCardUsed, 0)
+      : 0;
   const projectedCustomerBalanceUsed =
     paymentMethod === "credit" && creditor
-      ? Math.min(customerBalance, subtotal)
-      : 0;
-  const projectedAfterCustomerBalance =
-    paymentMethod === "credit" && creditor
-      ? Math.max(subtotal - projectedCustomerBalanceUsed, 0)
-      : 0;
-  const projectedVoucherUsed =
-    paymentMethod === "credit" && creditor
-      ? Math.min(voucherBalance, projectedAfterCustomerBalance)
+      ? Math.min(customerBalance, projectedAfterMillCard)
       : 0;
   const projectedDebtAdded =
     paymentMethod === "credit" && creditor
-      ? Math.max(subtotal - projectedCustomerBalanceUsed - projectedVoucherUsed, 0)
+      ? Math.max(
+          subtotal - projectedMillCardUsed - projectedCustomerBalanceUsed,
+          0
+        )
       : 0;
 
   const creditLimitExceeded = false;
@@ -828,7 +853,7 @@ useEffect(() => {
       <option value="">Select customer</option>
       {creditors.map((c) => (
         <option key={c._id} value={c._id}>
-            {c.name} | Debt: {c.debt_balance ?? c.balance ?? 0} | Cash: {c.customer_balance ?? 0} | Voucher: {c.voucher_balance ?? 0}
+            {c.name} | Debt: {c.debt_balance ?? c.balance ?? 0} | Cash: {c.customer_balance ?? 0} | Mill Card: {c.mill_card_balance ?? 0}
         </option>
       ))}
     </select>
@@ -839,14 +864,22 @@ useEffect(() => {
       <div style={{ fontWeight: 700, marginBottom: 6 }}>Customer Account</div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 13 }}>
         <div>Debt: <b>KES {customerDebt.toLocaleString()}</b></div>
-        <div>Stored Cash: <b>KES {customerBalance.toLocaleString()}</b></div>
-        <div>Voucher Value: <b>KES {voucherBalance.toLocaleString()}</b></div>
-        <div>Voucher Count: <b>{voucherCount.toLocaleString()}</b></div>
+        <div>Stored Cash / M-Pesa: <b>KES {customerBalance.toLocaleString()}</b></div>
+        <div>
+          Mill Card Balance: <b>KES {millCardBalance.toLocaleString()}</b>
+          {!millCardSettings.enabled && (
+            <small style={{ display: "block", color: "#64748b" }}>
+              Mill Card deductions are disabled for this shop.
+            </small>
+          )}
+        </div>
       </div>
       <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #cbd5e1", fontSize: 13 }}>
         <div>Sale total: <b>KES {subtotal.toLocaleString()}</b></div>
-        <div>Stored cash used: <b>KES {projectedCustomerBalanceUsed.toLocaleString()}</b></div>
-        <div>Voucher value used: <b>KES {projectedVoucherUsed.toLocaleString()}</b></div>
+        {millCardSettings.enabled && (
+          <div>Mill Card value used: <b>KES {projectedMillCardUsed.toLocaleString()}</b></div>
+        )}
+        <div>Stored cash / M-Pesa used: <b>KES {projectedCustomerBalanceUsed.toLocaleString()}</b></div>
         <div>Debt added: <b>KES {projectedDebtAdded.toLocaleString()}</b></div>
       </div>
     </div>
