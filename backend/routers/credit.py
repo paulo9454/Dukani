@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from backend.core.deps import require_roles, get_assigned_shop_ids
+from backend.core.deps import require_roles, get_assigned_shop_ids, assert_shop_access
 from backend.db.mongo import get_db
 from datetime import datetime, timezone
 import uuid
@@ -9,11 +9,31 @@ router = APIRouter(prefix="/api/credit-customers", tags=["credit"])
 
 
 @router.get("")
-def list_credit_customers(user=Depends(require_roles("owner", "admin", "partner", "shopkeeper"))):
+def list_credit_customers(
+    shop_id: str | None = None,
+    user=Depends(require_roles("owner", "admin", "partner", "shopkeeper")),
+):
     db = get_db()
-    if user["role"] == "shopkeeper":
-        return list(db.credit_customers.find({"shop_id": {"$in": get_assigned_shop_ids(user["_id"])}}))
-    return list(db.credit_customers.find({}))
+    role = user["role"]
+
+    if shop_id:
+        assert_shop_access(user, shop_id)
+        scope = {"shop_id": shop_id}
+    elif role == "shopkeeper":
+        assigned_ids = get_assigned_shop_ids(user["_id"])
+        scope = {"shop_id": {"$in": assigned_ids}}
+    elif role in {"owner", "partner"}:
+        owned_ids = [
+            shop["_id"]
+            for shop in db.shops.find(
+                {"owner_id": user["_id"]}, {"_id": 1}
+            )
+        ]
+        scope = {"shop_id": {"$in": owned_ids}}
+    else:
+        scope = {}
+
+    return list(db.credit_customers.find(scope))
 @router.post("")
 def create_credit_customer(payload: dict, user=Depends(require_roles("owner", "admin", "partner", "shopkeeper"))):
     db = get_db()
@@ -28,10 +48,7 @@ def create_credit_customer(payload: dict, user=Depends(require_roles("owner", "a
         raise HTTPException(status_code=400, detail="name, phone, shop_id required")
 
     # 🛑 SECURITY FIX: shopkeeper must only use assigned shops
-    if user["role"] == "shopkeeper":
-        assigned = get_assigned_shop_ids(user["_id"])
-        if shop_id not in assigned:
-            raise HTTPException(status_code=403, detail="Not allowed for this shop")
+    assert_shop_access(user, shop_id)
 
     customer = {
         "_id": str(uuid.uuid4()),
@@ -58,8 +75,7 @@ def record_credit_payment(ledger_id: str, payload: dict, user=Depends(require_ro
     ledger = db.credit_customers.find_one({"_id": ledger_id})
     if not ledger:
         raise HTTPException(status_code=404, detail="Credit ledger not found")
-    if user["role"] == "shopkeeper" and ledger["shop_id"] not in get_assigned_shop_ids(user["_id"]):
-        raise HTTPException(status_code=403, detail="Shopkeeper not assigned")
+    assert_shop_access(user, ledger["shop_id"])
 
     amount = float(payload.get("amount", 0))
     if amount <= 0:
@@ -99,8 +115,7 @@ def credit_payment_stk(
     ledger = db.credit_customers.find_one({"_id": ledger_id})
     if not ledger:
         raise HTTPException(status_code=404, detail="Credit ledger not found")
-    if user["role"] == "shopkeeper" and ledger["shop_id"] not in get_assigned_shop_ids(user["_id"]):
-        raise HTTPException(status_code=403, detail="Shopkeeper not assigned")
+    assert_shop_access(user, ledger["shop_id"])
 
     amount = float(payload.get("amount") or ledger.get("balance") or 0)
     if amount <= 0:
@@ -157,8 +172,7 @@ def credit_payment_history(
     ledger = db.credit_customers.find_one({"_id": ledger_id})
     if not ledger:
         raise HTTPException(status_code=404, detail="Credit ledger not found")
-    if user["role"] == "shopkeeper" and ledger["shop_id"] not in get_assigned_shop_ids(user["_id"]):
-        raise HTTPException(status_code=403, detail="Not allowed")
+    assert_shop_access(user, ledger["shop_id"])
 
     rows = list(
         db.credit_payments_history.find(
