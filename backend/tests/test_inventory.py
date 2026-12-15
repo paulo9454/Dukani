@@ -106,6 +106,63 @@ def test_commit_standard_reservation_only_once(inventory_db):
     assert order["reservation_committed"] is True
 
 
+def test_partial_commit_can_resume_without_double_adjustment(
+    inventory_db, monkeypatch
+):
+    db = inventory_db
+
+    for product_id in ("product-001", "product-002"):
+        db.products.insert_one({
+            "_id": product_id,
+            "shop_id": "shop-001",
+            "stock": 8,
+            "reserved": 2,
+        })
+
+    add_order(
+        db,
+        payment_status="success",
+        items=[
+            {"product_id": "product-001", "quantity": 2},
+            {"product_id": "product-002", "quantity": 2},
+        ],
+    )
+
+    original_update_one = db.products.update_one
+    failed = {"done": False}
+
+    def fail_once(query, update, *args, **kwargs):
+        if query.get("_id") == "product-002" and not failed["done"]:
+            failed["done"] = True
+            raise RuntimeError("Simulated interruption")
+        return original_update_one(query, update, *args, **kwargs)
+
+    monkeypatch.setattr(db.products, "update_one", fail_once)
+
+    with pytest.raises(RuntimeError, match="Simulated interruption"):
+        inventory.commit_order_reservation("order-001")
+
+    monkeypatch.setattr(db.products, "update_one", original_update_one)
+
+    first = db.products.find_one({"_id": "product-001"})
+    second = db.products.find_one({"_id": "product-002"})
+
+    assert first["reserved"] == 0
+    assert second["reserved"] == 2
+
+    assert inventory.commit_order_reservation("order-001") is True
+
+    first = db.products.find_one({"_id": "product-001"})
+    second = db.products.find_one({"_id": "product-002"})
+    order = db.orders.find_one({"_id": "order-001"})
+
+    assert first["stock"] == 8
+    assert first["reserved"] == 0
+    assert second["stock"] == 8
+    assert second["reserved"] == 0
+    assert order["reservation_committed"] is True
+
+
 def test_restore_unit_based_stock_only_once(inventory_db):
     db = inventory_db
     db.products.insert_one({
