@@ -36,6 +36,9 @@ const [activeCategory, setActiveCategory] = useState("all");
     cash_payout: 50,
   });
   const [mpesaPhone, setMpesaPhone] = useState("");
+  const [walkinCardCount, setWalkinCardCount] = useState("1");
+  const [walkinShortfallMethod, setWalkinShortfallMethod] = useState("cash");
+  const [walkinCashReceived, setWalkinCashReceived] = useState("");
   const [creditFormOpen, setCreditFormOpen] = useState(false);
 const [newCreditor, setNewCreditor] = useState({
   name: "",
@@ -301,6 +304,39 @@ if (paymentMethod === "cash" && Number(cashReceived) < subtotal) {
   return;
 }
 
+if (paymentMethod === "mill_card") {
+  if (!millCardSettings.enabled) {
+    toast("Walk-in Mill Card redemption is disabled for this shop");
+    return;
+  }
+
+  if (
+    !Number.isInteger(walkinCardCountNumber) ||
+    walkinCardCountNumber <= 0
+  ) {
+    toast("Enter a valid number of Mill Cards");
+    return;
+  }
+
+  if (
+    walkinShortfall > 0 &&
+    walkinShortfallMethod === "cash" &&
+    Number(walkinCashReceived) < walkinShortfall
+  ) {
+    toast("Cash received must cover the remaining balance");
+    return;
+  }
+
+  if (
+    walkinShortfall > 0 &&
+    walkinShortfallMethod === "mpesa" &&
+    !mpesaPhone.trim()
+  ) {
+    toast("Enter the M-Pesa phone number");
+    return;
+  }
+}
+
       const payload = {
         shop_id: activeShopId,
         items: cart.map((i) => ({
@@ -318,7 +354,18 @@ if (paymentMethod === "cash" && Number(cashReceived) < subtotal) {
         discount: 0,
         tax_percent: 0,
         payment_meta:
-  paymentMethod === "mpesa"
+  paymentMethod === "mill_card"
+    ? {
+        mill_card_count: walkinCardCountNumber,
+        shortfall_method: walkinShortfallMethod,
+        ...(walkinShortfallMethod === "cash"
+          ? { cash_received: Number(walkinCashReceived || 0) }
+          : {}),
+        ...(walkinShortfallMethod === "mpesa"
+          ? { phone_number: mpesaPhone.trim() }
+          : {}),
+      }
+    : paymentMethod === "mpesa"
     ? { phone_number: mpesaPhone }
     : paymentMethod === "credit"
     ? { credit_customer_id: creditor?._id }
@@ -332,10 +379,15 @@ if (paymentMethod === "cash" && Number(cashReceived) < subtotal) {
       });
 
       setLastReceipt({
-  items: cart,
-  total: subtotal,
-  payment_method: paymentMethod
-});
+        items: cart,
+        total: subtotal,
+        payment_method: paymentMethod,
+        receipt_number: res.data.receipt_number,
+        customer_account: res.data.customer_account || null,
+        mill_card_redemption: res.data.mill_card_redemption || null,
+        payment_status: res.data.payment_status || null,
+        mpesa_due: res.data.mpesa_due || null,
+      });
       setCart([]);
       setCreditor(null);
       setCashReceived("");
@@ -356,6 +408,22 @@ if (paymentMethod === "cash" && Number(cashReceived) < subtotal) {
   paymentMethod === "cash"
     ? Number(cashReceived || 0) - subtotal
     : 0;
+  const walkinCardCountNumber = Number(walkinCardCount);
+  const walkinCardValue = Number(millCardSettings.card_value || 0);
+
+  const walkinCardTender =
+    paymentMethod === "mill_card" &&
+    Number.isInteger(walkinCardCountNumber) &&
+    walkinCardCountNumber > 0
+      ? walkinCardCountNumber * walkinCardValue
+      : 0;
+
+  const walkinChange =
+    Math.max(walkinCardTender - subtotal, 0);
+
+  const walkinShortfall =
+    Math.max(subtotal - walkinCardTender, 0);
+
   const customerDebt = creditor
     ? Number(creditor.debt_balance ?? creditor.balance ?? 0)
     : 0;
@@ -827,7 +895,26 @@ useEffect(() => {
   >
     Credit
   </button>
-</div>
+
+  {millCardSettings.enabled && (
+    <button
+      onClick={() => {
+        setPaymentMethod("mill_card");
+        setWalkinCardCount("1");
+        setWalkinShortfallMethod("cash");
+        setWalkinCashReceived("");
+      }}
+      style={{
+        flex: 1,
+        padding: 10,
+        background: paymentMethod === "mill_card" ? "#111" : "#eee",
+        color: paymentMethod === "mill_card" ? "#fff" : "#000",
+        borderRadius: 6
+      }}
+    >
+      Mill Card
+    </button>
+  )}</div>
         {/* 🧾 CREDIT CUSTOMER SELECTOR (Shopify style) */}
 {paymentMethod === "credit" && (
   <div style={{
@@ -936,6 +1023,129 @@ useEffect(() => {
     }}>
       Change: KES {change > 0 ? change : 0}
     </div>
+  </div>
+)}
+{paymentMethod === "mill_card" && (
+  <div style={{
+    background: "#f8f8f8",
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 10
+  }}>
+    <h4 style={{ margin: "0 0 10px" }}>Walk-in Mill Card Redemption</h4>
+
+    <small>Number of physical Mill Cards</small>
+    <input
+      type="number"
+      min="1"
+      step="1"
+      value={walkinCardCount}
+      onChange={(e) => setWalkinCardCount(e.target.value)}
+      style={{
+        width: "100%",
+        padding: 10,
+        marginTop: 5,
+        marginBottom: 10
+      }}
+    />
+
+    <div style={{ fontSize: 14, lineHeight: 1.8 }}>
+      <div>Card value: <strong>KES {walkinCardValue}</strong></div>
+      <div>Number of cards: <strong>{walkinCardCountNumber || 0}</strong></div>
+      <div>Card tender: <strong>KES {walkinCardTender}</strong></div>
+      <div>Sale total: <strong>KES {subtotal}</strong></div>
+    </div>
+
+    {walkinCardTender >= subtotal ? (
+      <div style={{
+        marginTop: 8,
+        color: "green",
+        fontWeight: "bold"
+      }}>
+        Change due: KES {walkinChange}
+      </div>
+    ) : (
+      <>
+        <div style={{
+          marginTop: 8,
+          color: "#b45309",
+          fontWeight: "bold"
+        }}>
+          Remaining balance: KES {walkinShortfall}
+        </div>
+
+        <label style={{ display: "block", marginTop: 10 }}>
+          How will the customer pay the remaining balance?
+        </label>
+
+        <select
+          value={walkinShortfallMethod}
+          onChange={(e) => setWalkinShortfallMethod(e.target.value)}
+          style={{
+            width: "100%",
+            padding: 10,
+            marginTop: 5,
+            borderRadius: 6
+          }}
+        >
+          <option value="cash">Cash</option>
+          <option value="mpesa">M-Pesa</option>
+        </select>
+
+        {walkinShortfallMethod === "cash" && (
+          <div style={{ marginTop: 10 }}>
+            <small>Cash received for remaining balance</small>
+            <input
+              type="number"
+              min="0"
+              value={walkinCashReceived}
+              onChange={(e) => setWalkinCashReceived(e.target.value)}
+              placeholder="Enter cash received"
+              style={{
+                width: "100%",
+                padding: 10,
+                marginTop: 5
+              }}
+            />
+
+            <div style={{
+              marginTop: 8,
+              fontWeight: "bold",
+              color: Number(walkinCashReceived) >= walkinShortfall
+                ? "green"
+                : "red"
+            }}>
+              Cash change: KES {
+                Math.max(Number(walkinCashReceived || 0) - walkinShortfall, 0)
+              }
+            </div>
+          </div>
+        )}
+
+        {walkinShortfallMethod === "mpesa" && (
+          <div style={{ marginTop: 10 }}>
+            <small>M-Pesa phone number</small>
+            <input
+              placeholder="07XXXXXXXX"
+              value={mpesaPhone}
+              onChange={(e) => setMpesaPhone(e.target.value)}
+              style={{
+                width: "100%",
+                padding: 10,
+                marginTop: 5
+              }}
+            />
+            <small style={{
+              display: "block",
+              marginTop: 6,
+              color: "#b45309"
+            }}>
+              M-Pesa payment will remain pending until provider confirmation.
+            </small>
+          </div>
+        )}
+      </>
+    )}
   </div>
 )}
 {paymentMethod === "mpesa" && (
@@ -1075,7 +1285,64 @@ function Receipt({ data, onClose }) {
 
         <div>Total: <b>KES {data.total}</b></div>
         <div>Payment: {data.payment_method}</div>
+        {data.receipt_number && (
+          <div>Receipt No: {data.receipt_number}</div>
+        )}
 
+        {data.customer_account && (
+          <div style={{ marginTop: 10, padding: 8, border: "1px solid #ccc" }}>
+            <b>CUSTOMER ACCOUNT SETTLEMENT</b>
+            <div>Mill Card used: KES {Number(data.customer_account.mill_card_balance_used || 0).toLocaleString()}</div>
+            <div>Stored Cash / M-Pesa used: KES {Number(data.customer_account.customer_balance_used || 0).toLocaleString()}</div>
+            <div>New debt added: KES {Number(data.customer_account.debt_added || 0).toLocaleString()}</div>
+            <hr />
+            <div>Remaining Mill Card balance: KES {Number(data.customer_account.mill_card_balance || 0).toLocaleString()}</div>
+            <div>Remaining stored balance: KES {Number(data.customer_account.customer_balance || 0).toLocaleString()}</div>
+            <div>Outstanding debt: KES {Number(data.customer_account.debt_balance || 0).toLocaleString()}</div>
+          </div>
+        )}
+
+        {data.mill_card_redemption && (
+          <div style={{
+            marginTop: 10,
+            padding: 8,
+            border: "1px solid #ccc"
+          }}>
+            <b>WALK-IN MILL CARD REDEMPTION</b>
+
+            <div>Physical cards: {data.mill_card_redemption.card_count}</div>
+            <div>Value per card: KES {Number(data.mill_card_redemption.card_value || 0).toLocaleString()}</div>
+            <div>Card tender: KES {Number(data.mill_card_redemption.card_total || 0).toLocaleString()}</div>
+            <div>Sale total: KES {Number(data.mill_card_redemption.sale_total || data.total || 0).toLocaleString()}</div>
+
+            {Number(data.mill_card_redemption.cash_change || 0) > 0 && (
+              <div>Change due: KES {Number(data.mill_card_redemption.cash_change).toLocaleString()}</div>
+            )}
+
+            {Number(data.mill_card_redemption.shortfall || 0) > 0 && (
+              <>
+                <div>Remaining balance: KES {Number(data.mill_card_redemption.shortfall).toLocaleString()}</div>
+                <div>Shortfall payment: {data.mill_card_redemption.shortfall_method || "Not specified"}</div>
+
+                {data.mill_card_redemption.shortfall_method === "cash" && (
+                  <>
+                    <div>Cash received: KES {Number(data.mill_card_redemption.cash_shortfall_received || 0).toLocaleString()}</div>
+                    <div>Cash change: KES {Number(data.mill_card_redemption.cash_shortfall_change || 0).toLocaleString()}</div>
+                  </>
+                )}
+
+                {data.mill_card_redemption.shortfall_method === "mpesa" && (
+                  <div>M-Pesa due: KES {Number(data.mpesa_due || data.mill_card_redemption.shortfall || 0).toLocaleString()}</div>
+                )}
+              </>
+            )}
+
+            <hr />
+            <div>
+              Payment status: <b>{data.payment_status || "Pending confirmation"}</b>
+            </div>
+          </div>
+        )}
         <div style={{ fontSize: 12, marginTop: 10 }}>
           {new Date().toLocaleString()}
         </div>

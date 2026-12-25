@@ -11,6 +11,7 @@ from backend.services.inventory import (
 )
 from datetime import datetime, timezone
 import uuid
+import math
 
 
 # =========================
@@ -22,6 +23,125 @@ def now():
 
 def round2(v: float) -> float:
     return round(float(v), 2)
+
+
+def _build_walkin_mill_card_redemption(
+    shop: dict | None,
+    sale_total: float,
+    payment_meta: dict | None,
+    operator: dict,
+) -> dict:
+    """Validate and calculate a walk-in Mill Card POS redemption."""
+
+    if not shop or shop.get("mill_cards_enabled") is not True:
+        raise HTTPException(
+            status_code=403,
+            detail="Mill Card redemption is not enabled for this shop.",
+        )
+
+    meta = payment_meta or {}
+    card_count = meta.get("mill_card_count")
+
+    if (
+        isinstance(card_count, bool)
+        or not isinstance(card_count, int)
+        or card_count <= 0
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid positive number of Mill Cards.",
+        )
+
+    try:
+        card_value = float(shop.get("mill_card_value", 60))
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(
+            status_code=400,
+            detail="Shop Mill Card value is invalid.",
+        )
+
+    if not math.isfinite(card_value) or card_value <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Shop Mill Card value must be greater than zero.",
+        )
+
+    sale_total = round2(sale_total)
+    card_total = round2(card_count * card_value)
+    cash_change = round2(max(card_total - sale_total, 0))
+    shortfall = round2(max(sale_total - card_total, 0))
+
+    shortfall_method = None
+    mpesa_phone = None
+    cash_shortfall_received = None
+    cash_shortfall_change = 0
+
+    if shortfall > 0:
+        shortfall_method = meta.get("shortfall_method")
+
+        if shortfall_method not in {"cash", "mpesa"}:
+            raise HTTPException(
+                status_code=400,
+                detail="Choose cash or M-Pesa to pay the remaining balance.",
+            )
+
+        if shortfall_method == "cash":
+            raw_cash_received = meta.get("cash_received")
+
+            if isinstance(raw_cash_received, bool) or raw_cash_received is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Enter the cash received for the remaining balance.",
+                )
+
+            try:
+                cash_shortfall_received = float(raw_cash_received)
+            except (TypeError, ValueError, OverflowError):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Enter a valid cash amount.",
+                )
+
+            if (
+                not math.isfinite(cash_shortfall_received)
+                or cash_shortfall_received < shortfall
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Cash received cannot be less than the remaining balance.",
+                )
+
+            cash_shortfall_received = round2(cash_shortfall_received)
+            cash_shortfall_change = round2(
+                cash_shortfall_received - shortfall
+            )
+
+        if shortfall_method == "mpesa":
+            mpesa_phone = (
+                meta.get("phone_number") or meta.get("phone") or ""
+            ).strip()
+
+            if not mpesa_phone:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Phone number is required for the M-Pesa balance.",
+                )
+
+    return {
+        "card_count": card_count,
+        "card_value": round2(card_value),
+        "card_total": card_total,
+        "sale_total": sale_total,
+        "cash_change": cash_change,
+        "shortfall": shortfall,
+        "shortfall_method": shortfall_method,
+        "cash_shortfall_received": cash_shortfall_received,
+        "cash_shortfall_change": cash_shortfall_change,
+        "mpesa_phone": mpesa_phone,
+        "redeemed_by": operator["_id"],
+        "redeemed_at": now(),
+    }
+
 
 
 # =========================
@@ -421,6 +541,9 @@ def checkout_pos(
             "payment_status": existing.get("payment_status"),
             "status": existing.get("status"),
             "customer_account": existing.get("customer_account"),
+            "mill_card_redemption": existing.get("mill_card_redemption"),
+            "mpesa_due": existing.get("mpesa_due"),
+            "payment_provider": existing.get("payment_provider"),
         }
 
     total_base = 0
@@ -516,11 +639,42 @@ def checkout_pos(
                 line["variant_name"] = variant_name
             order_items.append(line)
 
+
+
         tax = (tax_percent / 100) * total_base
         total = max(total_base + tax - discount, 0)
 
-        verification = verify_payment(payment_method, total, payment_meta)
+        mill_card_redemption = None
+        mpesa_due = None
+        settlement_provider = None
+
+        if payment_method == "mill_card":
+            shop = db.shops.find_one({"_id": shop_id})
+
+            mill_card_redemption = _build_walkin_mill_card_redemption(
+                shop=shop,
+                sale_total=total,
+                payment_meta=payment_meta,
+                operator=operator,
+            )
+
+            shortfall = mill_card_redemption["shortfall"]
+
+            if shortfall > 0 and mill_card_redemption["shortfall_method"] == "mpesa":
+                mpesa_due = shortfall
+                settlement_provider = "mpesa"
+                verification = verify_payment("mpesa", shortfall, payment_meta)
+            else:
+                verification = verify_payment("cash", total, payment_meta)
+
+        else:
+            verification = verify_payment(payment_method, total, payment_meta)
+
         payment_status = verification["status"]
+
+
+
+
     except Exception:
         try:
             rollback_stock_reservations(db, shop_id, reservations)
@@ -545,6 +699,9 @@ def checkout_pos(
         "profit": round2(total_profit),
         "status": status,
         "payment_status": payment_status,
+        "mill_card_redemption": mill_card_redemption,
+        "mpesa_due": mpesa_due,
+        "payment_provider": settlement_provider,
         "stock_reserved": True,
         "stock_restored": False,
         "reservation_committed": False,
@@ -553,6 +710,15 @@ def checkout_pos(
         "created_at": now(),
         "order_source": order_source,
     }
+
+    if mill_card_redemption is not None:
+        order["mill_card_redemption"] = mill_card_redemption
+
+    if mpesa_due is not None:
+        order["mpesa_due"] = mpesa_due
+
+    if settlement_provider is not None:
+        order["payment_provider"] = settlement_provider
 
     db.orders.insert_one(order)
     if payment_status == "confirmed":
@@ -662,6 +828,9 @@ def checkout_pos(
         "total": round2(total),
         "profit": round2(total_profit),
         "payment_status": payment_status,
+        "mill_card_redemption": mill_card_redemption,
+        "mpesa_due": mpesa_due,
+        "payment_provider": settlement_provider,
         "status": status,
         "customer_account": customer_account_result,
     }

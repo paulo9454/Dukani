@@ -25,11 +25,12 @@ import hmac
 import hashlib
 import logging
 import json
+import math
 from datetime import datetime, timedelta, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Body, Request, Header
-from backend.core.deps import require_roles, get_current_user_optional
+from backend.core.deps import require_roles, get_current_user_optional, assert_shop_access
 from backend.db.mongo import get_db
 from backend.services.subscription_service import parse_dt
 from backend.services.inventory import restore_order_stock, commit_order_reservation
@@ -62,6 +63,54 @@ def _get_order_or_none(order_id: str | None):
     return get_db().orders.find_one({"_id": order_id})
 
 
+def _authorize_walkin_mill_card_mpesa_order(order: dict, user, phone: str) -> None:
+    """Protect walk-in Mill Card M-Pesa payments without changing online checkout."""
+    redemption = order.get("mill_card_redemption")
+    if not redemption:
+        return
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in to process this POS payment.")
+
+    shop_id = order.get("shop_id")
+    if not shop_id:
+        raise HTTPException(status_code=400, detail="Order has no shop assigned.")
+
+    assert_shop_access(user, shop_id)
+
+    expected_phone = (redemption.get("mpesa_phone") or "").strip()
+    if not expected_phone:
+        raise HTTPException(status_code=409, detail="No M-Pesa phone was saved for this order.")
+
+    if phone != expected_phone:
+        raise HTTPException(status_code=403, detail="Phone number does not match the number entered for this Mill Card payment.")
+
+
+def _order_mpesa_amount(order: dict) -> float:
+    """Return the backend-authoritative amount due through M-Pesa."""
+    raw_amount = (
+        order["mpesa_due"]
+        if "mpesa_due" in order
+        else order.get("total") or order.get("total_amount")
+    )
+
+    try:
+        amount = float(raw_amount)
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid outstanding M-Pesa amount for this order.",
+        )
+
+    if not math.isfinite(amount) or amount <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="No valid outstanding M-Pesa amount is due for this order.",
+        )
+
+    return round(amount, 2)
+
+
 def _mark_order_payment(order_id: str | None, status: str, method: str, provider: str):
     """Atomically settle an order before applying its inventory side effects."""
     if not order_id or status not in {"pending", "success", "failed"}:
@@ -69,6 +118,17 @@ def _mark_order_payment(order_id: str | None, status: str, method: str, provider
 
     db = get_db()
     now = _now_iso()
+
+    current_order = db.orders.find_one(
+        {"_id": order_id},
+        {"mill_card_redemption": 1},
+    )
+
+    stored_method = (
+        "mill_card"
+        if current_order and current_order.get("mill_card_redemption")
+        else method
+    )
 
     if status == "pending":
         result = db.orders.update_one(
@@ -80,7 +140,7 @@ def _mark_order_payment(order_id: str | None, status: str, method: str, provider
             {
                 "$set": {
                     "payment_status": "pending",
-                    "payment_method": method,
+                    "payment_method": stored_method,
                     "payment_provider": provider,
                     "payment_updated_at": now,
                 }
@@ -103,7 +163,7 @@ def _mark_order_payment(order_id: str | None, status: str, method: str, provider
         {
             "$set": {
                 "payment_status": status,
-                "payment_method": method,
+                "payment_method": stored_method,
                 "payment_provider": provider,
                 "payment_updated_at": now,
                 "status": order_status,
@@ -931,7 +991,8 @@ def mpesa_stk_push(
     if order_id and not order:
         raise HTTPException(status_code=404, detail="Order not found")
     if order:
-        amount = float(order.get("total") or order.get("total_amount") or 0)
+        _authorize_walkin_mill_card_mpesa_order(order, user, phone)
+        amount = _order_mpesa_amount(order)
         shop_id = order.get("shop_id")
     if not amount:
         raise HTTPException(status_code=400, detail="amount or order_id is required")
@@ -1015,6 +1076,8 @@ def mpesa_retry(
     order = db.orders.find_one({"_id": order_id})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+
+    _authorize_walkin_mill_card_mpesa_order(order, user, phone)
     if order.get("payment_status") == "success":
         raise HTTPException(status_code=409, detail="This order is already paid.")
 
@@ -1024,7 +1087,7 @@ def mpesa_retry(
         if not user or user.get("role") not in {"owner", "admin", "partner"}:
             raise HTTPException(status_code=403, detail="Phone does not match this order")
 
-    amount = float(order.get("total") or order.get("total_amount") or 0)
+    amount = _order_mpesa_amount(order)
     shop = db.shops.find_one({"_id": order.get("shop_id")}) if order.get("shop_id") else None
     cfg = _mpesa_cfg(shop)
 
@@ -1120,6 +1183,63 @@ def mpesa_callback(payload: dict = Body(...)):
         return {"ResultCode": 0, "ResultDesc": "Accepted"}
 
     status = "success" if result_code == 0 else "failed"
+
+    # Verify successful Daraja callbacks against the amount persisted
+    # when the STK request was initiated. Never trust callback success alone.
+    if status == "success":
+        payment_record = db.payments.find_one({
+            "reference": ref,
+            "provider": "mpesa",
+        })
+
+        stk_callback = cb
+        metadata = stk_callback.get("CallbackMetadata") or {}
+        metadata_items = metadata.get("Item") or []
+
+        callback_amount = next(
+            (
+                item.get("Value")
+                for item in metadata_items
+                if item.get("Name") == "Amount"
+            ),
+            None,
+        )
+
+        try:
+            if (
+                isinstance(callback_amount, bool)
+                or callback_amount is None
+                or not payment_record
+                or payment_record.get("amount") is None
+            ):
+                raise ValueError("Missing callback or saved payment amount")
+
+            reported_amount = float(callback_amount)
+            expected_amount = float(payment_record["amount"])
+
+            if (
+                not math.isfinite(reported_amount)
+                or not math.isfinite(expected_amount)
+                or reported_amount <= 0
+                or expected_amount <= 0
+                or round(reported_amount, 2) != round(expected_amount, 2)
+            ):
+                raise ValueError(
+                    f"Amount mismatch: received={reported_amount}, "
+                    f"expected={expected_amount}"
+                )
+
+        except (TypeError, ValueError, OverflowError) as exc:
+            logger.warning(
+                "M-Pesa callback amount verification failed ref=%s: %s",
+                ref,
+                exc,
+            )
+            return {
+                "ResultCode": 0,
+                "ResultDesc": "Accepted; payment remains pending for verification",
+            }
+
     already, record = _idempotent_settle(ref, status)
 
     if already:

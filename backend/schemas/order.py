@@ -2,7 +2,7 @@ from pydantic import BaseModel, Field
 from typing import List, Literal, Optional
 
 OnlinePaymentMethod = Literal["cash", "mpesa", "card", "paystack"]
-POSPaymentMethod = Literal["cash", "credit", "mpesa", "card", "paystack"]
+POSPaymentMethod = Literal["cash", "credit", "mpesa", "card", "paystack", "mill_card"]
 
 
 class CartItemInput(BaseModel):
