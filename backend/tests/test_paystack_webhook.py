@@ -1,6 +1,9 @@
 import asyncio
 import importlib
 import json
+from fastapi import HTTPException
+import hmac
+import hashlib
 
 import mongomock
 import pytest
@@ -8,6 +11,8 @@ from starlette.requests import Request
 
 
 payments_router = importlib.import_module("backend.routers.payments")
+
+TEST_SECRET = "paystack-webhook-test-secret"
 
 
 @pytest.fixture
@@ -19,7 +24,7 @@ def webhook_db(monkeypatch):
     monkeypatch.setattr(
         payments_router, "_mark_order_payment", lambda *args: None
     )
-    monkeypatch.delenv("PAYSTACK_SECRET_KEY", raising=False)
+    monkeypatch.setenv("PAYSTACK_SECRET_KEY", TEST_SECRET)
 
     yield db
     client.close()
@@ -27,6 +32,12 @@ def webhook_db(monkeypatch):
 
 def make_request(payload):
     body = json.dumps(payload).encode()
+    signature = hmac.new(
+        TEST_SECRET.encode(),
+        body,
+        hashlib.sha512,
+    ).hexdigest()
+
     sent = False
 
     async def receive():
@@ -49,13 +60,14 @@ def make_request(payload):
         "path": "/paystack/webhook",
         "raw_path": b"/paystack/webhook",
         "query_string": b"",
-        "headers": [],
+        "headers": [
+            (b"x-paystack-signature", signature.encode()),
+        ],
         "client": ("127.0.0.1", 12345),
         "server": ("testserver", 80),
     }
 
     return Request(scope, receive)
-
 
 def add_pending_payment(db, reference="paystack-test-001"):
     db.shops.insert_one({
@@ -88,11 +100,25 @@ def success_payload(reference="paystack-test-001", amount=100000, currency="KES"
     }
 
 
+
+async def call_webhook(request):
+    body = await request.body()
+    signature = hmac.new(
+        TEST_SECRET.encode(),
+        body,
+        hashlib.sha512,
+    ).hexdigest()
+
+    return await payments_router.paystack_webhook(
+        request,
+        signature,
+    )
+
 def test_successful_webhook_activates_subscription(webhook_db):
     add_pending_payment(webhook_db)
 
     response = asyncio.run(
-        payments_router.paystack_webhook(
+        call_webhook(
             make_request(success_payload())
         )
     )
@@ -117,14 +143,14 @@ def test_duplicate_success_webhook_does_not_extend_twice(webhook_db):
     request_payload = success_payload()
 
     asyncio.run(
-        payments_router.paystack_webhook(make_request(request_payload))
+        call_webhook(make_request(request_payload))
     )
     first_expiry = webhook_db.subscriptions.find_one(
         {"shop_id": "shop-001"}
     )["subscription_end"]
 
     response = asyncio.run(
-        payments_router.paystack_webhook(make_request(request_payload))
+        call_webhook(make_request(request_payload))
     )
     second_expiry = webhook_db.subscriptions.find_one(
         {"shop_id": "shop-001"}
@@ -138,7 +164,7 @@ def test_failed_webhook_does_not_activate_subscription(webhook_db):
     add_pending_payment(webhook_db)
 
     response = asyncio.run(
-        payments_router.paystack_webhook(
+        call_webhook(
             make_request({
                 "event": "charge.failed",
                 "data": {"reference": "paystack-test-001"},
@@ -161,7 +187,7 @@ def test_amount_currency_mismatch_is_not_accepted(webhook_db):
     add_pending_payment(webhook_db)
 
     response = asyncio.run(
-        payments_router.paystack_webhook(
+        call_webhook(
             make_request(
                 success_payload(amount=90000, currency="USD")
             )
@@ -177,3 +203,15 @@ def test_amount_currency_mismatch_is_not_accepted(webhook_db):
     assert webhook_db.subscriptions.count_documents(
         {"shop_id": "shop-001"}
     ) == 0
+
+def test_missing_secret_rejects_webhook(webhook_db, monkeypatch):
+    monkeypatch.delenv("PAYSTACK_SECRET_KEY", raising=False)
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            payments_router.paystack_webhook(
+                make_request(success_payload())
+            )
+        )
+
+    assert exc.value.status_code == 503

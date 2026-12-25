@@ -45,6 +45,7 @@ def provider_response(status, amount=100000, currency="KES"):
         "status": True,
         "data": {
             "status": status,
+            "reference": "verify-test-001",
             "amount": amount,
             "currency": currency,
         },

@@ -569,9 +569,19 @@ def paystack_verify(
                 raise ValueError("Invalid Paystack verification response")
 
             tx = data.get("data") or {}
-
             if not isinstance(tx, dict):
                 raise ValueError("Invalid Paystack transaction data")
+
+            if tx.get("reference") != ref:
+                logger.error(
+                    "Paystack reference mismatch requested=%s returned=%s",
+                    ref,
+                    tx.get("reference"),
+                )
+                raise HTTPException(
+                    status_code=409,
+                    detail="Payment reference mismatch; payment remains pending",
+                )
 
             paystack_status = tx.get("status")
 
@@ -623,9 +633,12 @@ def paystack_verify(
                 status_code=503,
                 detail="Paystack verification is not configured",
             )
-
     db.payments.update_one(
-        {"reference": ref, "status": {"$nin": ["success", "failed"]}},
+        {
+            "reference": ref,
+            "provider": "paystack",
+            "status": {"$nin": ["success", "failed"]},
+        },
         {
             "$set": {
                 "status": status,
@@ -673,12 +686,29 @@ async def paystack_webhook(
 ):
     """Paystack webhook with signature and settlement safeguards."""
     raw = await request.body()
-    secret = os.getenv("PAYSTACK_SECRET_KEY", "")
+    secret = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
 
-    if secret:
-        expected = hmac.new(secret.encode(), raw, hashlib.sha512).hexdigest()
-        if not x_paystack_signature or not hmac.compare_digest(expected, x_paystack_signature):
-            raise HTTPException(status_code=401, detail="Invalid signature")
+    if not secret:
+        logger.error("Paystack webhook rejected: PAYSTACK_SECRET_KEY is not configured")
+        raise HTTPException(
+            status_code=503,
+            detail="Paystack webhook is not configured",
+        )
+
+    expected = hmac.new(
+        secret.encode(),
+        raw,
+        hashlib.sha512,
+    ).hexdigest()
+
+    if (
+        not x_paystack_signature
+        or not hmac.compare_digest(expected, x_paystack_signature)
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid signature",
+        )
 
     try:
         payload = json.loads(raw.decode())
@@ -735,6 +765,7 @@ async def paystack_webhook(
         db.payments.update_one(
             {
                 "reference": reference,
+                "provider": "paystack",
                 "status": {"$nin": ["success", "failed"]},
             },
             {"$set": {
