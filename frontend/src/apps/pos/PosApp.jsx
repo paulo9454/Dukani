@@ -425,10 +425,12 @@ useEffect(() => {
   const timeoutId = window.setTimeout(() => setCashReceived(subtotal), 0);
   return () => window.clearTimeout(timeoutId);
 }, [subtotal, paymentMethod]);
+  // Keep keyboard shortcuts pointed at the latest handlers without
+  // recreating the global keydown listener on every render.
   useEffect(() => {
     checkoutHandlerRef.current = checkout;
     addProductHandlerRef.current = handleAddClick;
-  }, [checkout, handleAddClick]);
+  });
 
   useEffect(() => {
     const handler = (e) => {
