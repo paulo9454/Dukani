@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import API from "../api/client";
 import { toast } from "../utils/toast";
-import { copyShopLink as _unused } from "../utils/share"; // eslint-disable-line no-unused-vars
+import { copyShopLink as _unused } from "../utils/share";
 
 const POLL_TIMEOUT_SECS = 90;
 
