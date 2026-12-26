@@ -4,7 +4,6 @@ import API from "../../../api/client";
 
 export default function ProductsPage({ shop, onBack }) {
   const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]); // ✅ NEW
   const [loading, setLoading] = useState(true);
 
   // =========================
@@ -26,21 +25,9 @@ export default function ProductsPage({ shop, onBack }) {
       }
     };
 
-    // ✅ NEW: load categories
-    const loadCategories = async () => {
-      try {
-        const res = await API.get(
-          `/api/categories?shop_id=${shop.id}`
-        );
-        setCategories(res.data || []);
-      } catch (err) {
-        console.error("Failed to load categories:", err);
-      }
-    };
-
     const loadAll = async () => {
       setLoading(true);
-      await Promise.all([loadProducts(), loadCategories()]);
+      await loadProducts();
       setLoading(false);
     };
 
