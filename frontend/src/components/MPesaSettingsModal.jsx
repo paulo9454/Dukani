@@ -58,7 +58,7 @@ export default function MPesaSettingsModal({ open, shop, onClose, onSaved }) {
         setLoading(false);
       }
     })();
-  }, [open, shop?._id]);
+  }, [open, shop?._id, shop?.name]);
 
   if (!open) return null;
 
@@ -522,16 +522,7 @@ const closeBtn = {
   color: "#64748b",
   padding: 4,
 };
-const configuredChip = {
-  marginLeft: 8,
-  fontSize: 11,
-  fontWeight: 700,
-  background: "#dcfce7",
-  color: "#15803d",
-  padding: "2px 8px",
-  borderRadius: 999,
-  verticalAlign: "middle",
-};
+
 
 const statusChipBase = {
   marginLeft: 8,
@@ -549,6 +540,8 @@ const statusChipBase = {
  * logic is colocated with its consumer (and so that adding new fields
  * doesn't require a backend deploy).
  */
+// This module intentionally exports a pure helper alongside the modal component.
+// eslint-disable-next-line react-refresh/only-export-components
 export function computeMpesaStatus(current) {
   const stk = {
     "Consumer key": Boolean(current?.mpesa_consumer_key_masked),
