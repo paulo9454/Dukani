@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { productImage, resolveImageUrl } from "../utils/imageUrl";
 
 /**
@@ -23,17 +23,6 @@ export default function ProductImage({
 }) {
   const resolved = product ? productImage(product) : resolveImageUrl(src);
   const [status, setStatus] = useState(resolved ? "loading" : "none");
-  const imgRef = useRef(null);
-
-  // Handle cached images — onLoad may not fire if the browser already has
-  // the image cached when the component mounts.
-  useEffect(() => {
-    if (!resolved) return;
-    const el = imgRef.current;
-    if (el && el.complete && el.naturalWidth > 0) {
-      setStatus("loaded");
-    }
-  }, [resolved]);
 
   const box = {
     width,
@@ -82,7 +71,6 @@ export default function ProductImage({
         />
       )}
       <img
-        ref={imgRef}
         src={resolved}
         alt={alt}
         loading={loading}
