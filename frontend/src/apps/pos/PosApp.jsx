@@ -425,8 +425,10 @@ useEffect(() => {
   const timeoutId = window.setTimeout(() => setCashReceived(subtotal), 0);
   return () => window.clearTimeout(timeoutId);
 }, [subtotal, paymentMethod]);
-  checkoutHandlerRef.current = checkout;
-  addProductHandlerRef.current = handleAddClick;
+  useEffect(() => {
+    checkoutHandlerRef.current = checkout;
+    addProductHandlerRef.current = handleAddClick;
+  }, [checkout, handleAddClick]);
 
   useEffect(() => {
     const handler = (e) => {
