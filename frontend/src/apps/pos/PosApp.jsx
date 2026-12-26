@@ -25,6 +25,7 @@ const [activeCategory, setActiveCategory] = useState("all");
   const searchRef = useRef(null);
 
   const intervalRef = useRef(null);
+  const checkoutSequenceRef = useRef(0);
 
   // ✅ NEW: payment state
   const [paymentMethod, setPaymentMethod] = useState("cash");
@@ -151,29 +152,6 @@ const loadCategories = useCallback(async () => {
     }
     return product.price || 0;
   };
-  const getCategoryName = (category_id) => {
-  const cat = categories.find((c) => String(c._id) === String(category_id));
-  return cat ? `${cat.icon || "📦"} ${cat.name}` : "Uncategorized";
-};
-
-  const getProductImage = (p) => {
-  if (!p) return null;
-
-  const img = p.image || p.image_url || (p.images && p.images[0]);
-
-  if (!img) return null;
-
-  // ✅ attach backend URL
-  if (img.startsWith("http")) return img;
-
-  // Migrate legacy /static/products paths → /api/static/products so they pass
-  // through the Emergent ingress (which only routes /api/* to backend).
-  const normalized = img.startsWith("/static/")
-    ? "/api" + img
-    : img;
-
-  return `${import.meta.env.VITE_BACKEND_URL || ""}${normalized}`;
-};
   const add = (product, choice = {}) => {
     let price = getPrice(product);
     let stock = product.stock ?? Infinity;
@@ -247,8 +225,6 @@ const loadCategories = useCallback(async () => {
     );
   };
 
-  const clearCart = () => setCart([]);
-
   // Decide whether to open the unit/variant picker or add directly.
   const handleAddClick = (product) => {
     const isUB =
@@ -290,11 +266,12 @@ const loadCategories = useCallback(async () => {
     try {
     if (creditLimitExceeded) {
   toast(
-    `Credit limit exceeded. Available: KES ${availableCredit}`,
+    "Credit limit exceeded for this customer.",
   );
   return;
 }
-      const idempotencyKey = Date.now().toString();
+      checkoutSequenceRef.current += 1;
+      const idempotencyKey = `${activeShopId}-${checkoutSequenceRef.current}`;
       if (paymentMethod === "mpesa" && !mpesaPhone) {
   toast("Enter M-Pesa phone number");
   return;
@@ -612,7 +589,7 @@ useEffect(() => {
 </div>
 
         <div className="dk-pos-product-grid">
-  {filteredProducts.map((p, idx) => {
+  {filteredProducts.map((p) => {
     const isUB =
       p.product_type === "unit_based" &&
       (p.selling_units || []).length > 0;
