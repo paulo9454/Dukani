@@ -15,7 +15,22 @@ function PosAccess() {
   };
 
   useEffect(() => {
-    loadShops();
+    let active = true;
+
+    const fetchShops = async () => {
+      try {
+        const res = await API.get("/api/owner/shops");
+        if (active) setShops(res.data || []);
+      } catch (err) {
+        console.error("Failed to load shops:", err);
+        if (active) setShops([]);
+      }
+    };
+
+    fetchShops();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // The backend subscription service is the single source of truth.
