@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import API from "../api/client";
 import DEFAULT_CATEGORIES from "../constants/categories";
 
 function ProductModal({ open, onClose, shopId, onSuccess, product }) {
