@@ -4,16 +4,6 @@ import API from "../../../api/client";
 function PosAccess() {
   const [shops, setShops] = useState([]);
 
-  const loadShops = async () => {
-    try {
-      const res = await API.get("/api/owner/shops");
-      setShops(res.data || []);
-    } catch (err) {
-      console.error("Failed to load shops:", err);
-      setShops([]);
-    }
-  };
-
   useEffect(() => {
     let active = true;
 
