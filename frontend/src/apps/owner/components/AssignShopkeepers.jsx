@@ -97,7 +97,7 @@ function AssignShopkeepers() {
       );
       await Promise.all([loadShopkeepers(), loadAssignments(selectedShop)]);
       showToast("Unassigned");
-    } catch (err) {
+    } catch {
       alert("Unassign failed");
     } finally {
       setLoading(false);
