@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 import uuid
 
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from backend.db.mongo import get_db
@@ -170,6 +171,62 @@ def run_subscription_expiry_reminders(today=None):
         "emails_sent": emails_sent,
         "emails_failed": emails_failed,
     }
+
+
+def run_subscription_expiry_reminders_once_per_day():
+    """Run reminders once per EAT calendar day across all web workers.
+
+    A 30-minute lease lets another worker retry if the process dies mid-run.
+    """
+    db = get_db()
+    today = datetime.now(KENYA_TZ).date()
+    lock_id = f"subscription-reminders:{today.isoformat()}"
+    now = datetime.now(timezone.utc)
+    token = str(uuid.uuid4())
+    stale_before = (now - timedelta(minutes=30)).isoformat()
+
+    try:
+        lock = db.task_locks.find_one_and_update(
+            {
+                "_id": lock_id,
+                "completed": {"$ne": True},
+                "$or": [
+                    {"lease_until": {"$exists": False}},
+                    {"lease_until": {"$lte": now.isoformat()}},
+                ],
+            },
+            {"$set": {
+                "token": token,
+                "lease_until": (now + timedelta(minutes=30)).isoformat(),
+                "started_at": now.isoformat(),
+            }},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except DuplicateKeyError:
+        # A different worker owns today's lease or has already completed it.
+        return {"ran": False, "reason": "already_claimed"}
+
+    if not lock or lock.get("token") != token:
+        return {"ran": False, "reason": "already_claimed"}
+
+    try:
+        result = run_subscription_expiry_reminders(today=today)
+        db.task_locks.update_one(
+            {"_id": lock_id, "token": token},
+            {"$set": {
+                "completed": True,
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "result": result,
+            }, "$unset": {"lease_until": ""}},
+        )
+        return {"ran": True, **result}
+    except Exception:
+        db.task_locks.update_one(
+            {"_id": lock_id, "token": token},
+            {"$set": {"lease_until": stale_before}},
+        )
+        raise
 
 
 from celery import shared_task
