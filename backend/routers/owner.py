@@ -611,6 +611,19 @@ def subscribe_shop(
             "admin_override": True,
         }
 
+    # An active introductory trial cannot be converted or prepaid through
+    # checkout. Owners can purchase once the trial expires. Admin overrides
+    # remain available for controlled support operations above.
+    current_subscription = get_subscription(db, shop_id)
+    if current_subscription.get("trial_active"):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This shop is still on its free trial. "
+                "You can subscribe after the trial expires."
+            ),
+        )
+
     email = user.get("email") or shop.get("contact_email")
     if not email:
         raise HTTPException(status_code=400, detail="Owner email is required for payment")
