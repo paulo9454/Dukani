@@ -18,7 +18,6 @@ function PosApp({ user, shopId }) {
   const [lastReceipt, setLastReceipt] = useState(null);
   const [search, setSearch] = useState("");
   const [priceMode, setPriceMode] = useState("retail");
-  const [categories, setCategories] = useState([]);
 const [activeCategory, setActiveCategory] = useState("all");
 
   const [activeIndex, setActiveIndex] = useState(0);
@@ -64,15 +63,7 @@ const [pickerProduct, setPickerProduct] = useState(null);
     }
   }, [activeShopId]);
   
-const loadCategories = useCallback(async () => {
-  try {
-    const res = await API.get(`/api/categories?shop_id=${activeShopId}`);
-    setCategories(res.data || []);
-  } catch (err) {
-    console.error(err);
-  }
-}, [activeShopId]);
-  // ✅ load creditors
+// ✅ load creditors
   const loadCreditors = useCallback(async () => {
     try {
       const res = await API.get(`/api/credit-customers?shop_id=${activeShopId}`);
@@ -109,7 +100,6 @@ const loadCategories = useCallback(async () => {
   // 🔹 Load once immediately
   loadProducts();
   loadCreditors();
-  loadCategories();
   loadMillCardSettings();
 
   // 🔹 Clear any old interval first
@@ -126,7 +116,7 @@ const loadCategories = useCallback(async () => {
     clearInterval(intervalRef.current);
     intervalRef.current = null;
   };
-}, [activeShopId, loadProducts, loadCreditors, loadCategories, loadMillCardSettings]);
+}, [activeShopId, loadProducts, loadCreditors, loadMillCardSettings]);
   const filteredProducts = useMemo(() => {
   let result = products;
 
