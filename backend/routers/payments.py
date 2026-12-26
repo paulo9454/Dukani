@@ -517,6 +517,7 @@ def _activate_subscription(payment: dict) -> bool:
         )
         return False
 
+@router.post("/paystack/verify")
 def paystack_verify(
     reference: str | None = None,
     payload: dict | None = Body(default=None),
