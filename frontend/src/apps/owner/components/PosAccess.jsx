@@ -46,7 +46,7 @@ function PosAccess() {
   };
 
   const launchPos = (shopId) => {
-    window.location.href = `/pos?shopId=${shopId}`;
+    window.location.assign(`/pos?shopId=${encodeURIComponent(shopId)}`);
   };
 
   return (
