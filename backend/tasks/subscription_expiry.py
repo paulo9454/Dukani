@@ -69,11 +69,15 @@ def _send_reminder_email(db, notification, shop, period, expiry, days_remaining)
         )
         return "sent"
 
-    # Release the claim after a failed send so the next scheduled run can retry.
+    # Missing Resend configuration is an intentional skip, not a delivery
+    # failure. Do not keep reopening the daily scheduler for an unconfigured
+    # integration; a real provider/network failure remains retryable.
     db.notifications.update_one(
         {"_id": notification["_id"], "email_claim_token": claim_token},
         {"$unset": {"email_claimed_at": "", "email_claim_token": ""}},
     )
+    if result.get("reason") == "resend_not_configured":
+        return "skipped"
     return "failed"
 
 
