@@ -212,14 +212,27 @@ def run_subscription_expiry_reminders_once_per_day():
 
     try:
         result = run_subscription_expiry_reminders(today=today)
-        db.task_locks.update_one(
-            {"_id": lock_id, "token": token},
-            {"$set": {
-                "completed": True,
-                "completed_at": datetime.now(timezone.utc).isoformat(),
-                "result": result,
-            }, "$unset": {"lease_until": ""}},
-        )
+        if result.get("emails_failed", 0):
+            # Keep the daily task retryable; the next worker run can reclaim
+            # after this short delay because failed email claims are released.
+            db.task_locks.update_one(
+                {"_id": lock_id, "token": token},
+                {"$set": {
+                    "lease_until": (
+                        datetime.now(timezone.utc) + timedelta(minutes=10)
+                    ).isoformat(),
+                    "last_result": result,
+                }},
+            )
+        else:
+            db.task_locks.update_one(
+                {"_id": lock_id, "token": token},
+                {"$set": {
+                    "completed": True,
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "result": result,
+                }, "$unset": {"lease_until": ""}},
+            )
         return {"ran": True, **result}
     except Exception:
         db.task_locks.update_one(
