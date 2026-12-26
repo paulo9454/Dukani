@@ -42,7 +42,6 @@ function ProductModal({ open, onClose, shopId, onSuccess, product }) {
   
 
   const [loading, setLoading] = useState(false);
-  const [categories, setCategories] = useState([]);
   const [image, setImage] = useState(null);
 
   // =========================
@@ -136,24 +135,6 @@ function ProductModal({ open, onClose, shopId, onSuccess, product }) {
     form.items_per_packet,
   ]);
   
-  useEffect(() => {
-  if (!shopId) return;
-
-  const loadCategories = async () => {
-    try {
-      const res = await API.get(`/api/categories?shop_id=${shopId}`);
-      setCategories(res.data || []);
-    } catch (err) {
-      console.error("Failed to load categories", err);
-      setCategories([]);
-    }
-  };
-
-  loadCategories();
-}, [shopId]);
-
-
-
   if (!open) return null;
   
   

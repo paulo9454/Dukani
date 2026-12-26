@@ -8,6 +8,7 @@ import Sales from "./components/Sales";
 import PosAccess from "./components/PosAccess";
 import Orders from "./components/Orders";
 import CreditorsPanel from "../../components/CreditorsPanel";
+import Subscriptions from "./components/Subscriptions";
 
 import ProductsPage from "../inventory/ProductsPage";
 import API from "../../api/client";
@@ -18,13 +19,6 @@ function OwnerShell() {
   const [shops, setShops] = useState([]);
   const [shopId, setShopId] = useState("");
   const [alerts, setAlerts] = useState([]);
-  const [toast, setToast] = useState("");
-
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(""), 2500);
-  };
-
   // LOAD SHOPS (for Inventory / Alerts tab shop-picker)
   useEffect(() => {
     const load = async () => {
@@ -38,7 +32,7 @@ function OwnerShell() {
       }
     };
     load();
-  }, [activeTab]);
+  }, [activeTab, shopId]);
 
   // LOAD STOCK ALERTS
   useEffect(() => {
@@ -64,19 +58,6 @@ function OwnerShell() {
     userSelect: "none",
   });
 
-  const Tab = ({ id, label, testid }) => (
-    <div
-      data-testid={testid}
-      onClick={() => {
-        setActiveTab(id);
-        setMenuOpen(false);
-      }}
-      style={tabStyle(id)}
-    >
-      {label}
-    </div>
-  );
-
   const launchPos = () => {
     if (!shopId) return alert("Select or create a shop first");
     window.location.href = `/pos?shopId=${shopId}`;
@@ -88,6 +69,8 @@ function OwnerShell() {
         return <Dashboard />;
       case "shops":
         return <Shops />;
+      case "subscriptions":
+        return <Subscriptions />;
       case "shopkeepers":
         return <AssignShopkeepers />;
       case "assignments":
@@ -203,37 +186,34 @@ function OwnerShell() {
         }}
       >
         <h3 style={{ marginTop: 0, color: "#fff" }}>🏪 Owner Panel</h3>
-        <Tab id="dashboard" label="📊 Dashboard" testid="tab-dashboard" />
-        <Tab id="shops" label="🏪 Shops" testid="tab-shops" />
-        <Tab id="shopkeepers" label="👥 Shopkeepers" testid="tab-shopkeepers" />
-        <Tab id="assignments" label="🔗 Assignments" testid="tab-assignments" />
-        <Tab id="inventory" label="📦 Inventory" testid="tab-inventory" />
-        <Tab id="orders" label="🧾 Orders" testid="tab-orders" />
-        <Tab id="creditors" label="💳 Creditors" testid="tab-creditors" />
-        <Tab id="sales" label="💰 Sales" testid="tab-sales" />
-        <Tab id="pos-access" label="🔐 POS Access" testid="tab-pos-access" />
-        <Tab id="alerts" label="🔴 Alerts" testid="tab-alerts" />
+{[["dashboard","📊 Dashboard","tab-dashboard"],["shops","🏪 Shops","tab-shops"],["subscriptions","💳 Subscriptions","tab-subscriptions"],["shopkeepers","👥 Shopkeepers","tab-shopkeepers"],["assignments","🔗 Assignments","tab-assignments"],["inventory","📦 Inventory","tab-inventory"],["orders","🧾 Orders","tab-orders"],["creditors","💳 Creditors","tab-creditors"],["sales","💰 Sales","tab-sales"],["pos-access","🔐 POS Access","tab-pos-access"],["alerts","🔴 Alerts","tab-alerts"]].map(([id, label, testid]) => (
+          <button
+            key={id}
+            type="button"
+            data-testid={testid}
+            aria-current={activeTab === id ? "page" : undefined}
+            onClick={() => {
+              setActiveTab(id);
+              setMenuOpen(false);
+            }}
+            style={{
+              ...tabStyle(id),
+              display: "block",
+              width: "100%",
+              border: 0,
+              textAlign: "left",
+              font: "inherit",
+            }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <div className="dk-owner-content" style={{ flex: 1, padding: 20, background: "#f8fafc", minWidth: 0 }}>
         {renderContent()}
       </div>
 
-      {toast && (
-        <div
-          style={{
-            position: "fixed",
-            bottom: 20,
-            right: 20,
-            background: "#111",
-            color: "#fff",
-            padding: "10px 15px",
-            borderRadius: 6,
-          }}
-        >
-          {toast}
-        </div>
-      )}
     </div>
   );
 }

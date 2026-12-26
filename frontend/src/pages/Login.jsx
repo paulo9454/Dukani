@@ -129,22 +129,6 @@ const cardStyle = {
   padding: 28,
   boxShadow: "0 10px 30px rgba(0,0,0,0.06)",
 };
-const tabsRow = {
-  display: "flex",
-  gap: 8,
-  marginBottom: 14,
-};
-const tabBtn = (active) => ({
-  flex: 1,
-  padding: "8px 10px",
-  background: active ? "#16a34a" : "#f1f5f9",
-  color: active ? "white" : "#0f172a",
-  border: "none",
-  borderRadius: 8,
-  cursor: "pointer",
-  fontWeight: 600,
-  fontSize: 13,
-});
 const inputStyle = {
   width: "100%",
   padding: "10px 12px",

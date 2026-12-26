@@ -9,7 +9,7 @@ function RestockModal({ open, onClose, product, onSuccess }) {
   const [loading, setLoading] = useState(false);
 
   const type = product?.product_type || "standard";
-  const variants = product?.variants || [];
+  const variants = useMemo(() => product?.variants || [], [product?.variants]);
   const selectedVariant = variants.find((v) => v.name === variantName);
   const factor = type === "unit_based" && ["kg", "litre", "l"].includes(product?.base_unit) ? 1000 : 1;
   const enteredQty = Number(qty);
@@ -26,7 +26,7 @@ function RestockModal({ open, onClose, product, onSuccess }) {
     setQty("");
     setTotalCost("");
     setVariantName(product?.variants?.[0]?.name || "");
-  }, [product?._id, open]);
+  }, [product?._id, product?.variants, open]);
 
   const stockLabel = useMemo(() => {
     if (!product) return "";

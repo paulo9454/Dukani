@@ -3,12 +3,13 @@ import API from "../../api/client";
 
 function ShopEntry({ onEnter }) {
   const [shops, setShops] = useState([]);
-  const [user, setUser] = useState(null);
-
-  // load user
-  useEffect(() => {
-    setUser(JSON.parse(localStorage.getItem("user")));
-  }, []);
+  const [user] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("user"));
+    } catch {
+      return null;
+    }
+  });
 
   // load assigned shops
   useEffect(() => {

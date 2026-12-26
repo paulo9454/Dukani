@@ -3,7 +3,6 @@ import API from "../api/client";
 import CheckoutModal from "../components/CheckoutModal";
 import DEFAULT_CATEGORIES, { categoryLabel } from "../constants/categories";
 import ProductImage from "../components/ProductImage";
-import { toast } from "../utils/toast";
 
 /**
  * Public Shop Page — Shopify-style /shop/:slug
@@ -15,7 +14,6 @@ export default function PublicShopPage({ slug }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [cart, setCart] = useState([]);
-  const [pickerChoice, setPickerChoice] = useState({});
   const [pickerProduct, setPickerProduct] = useState(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("all");
@@ -81,7 +79,9 @@ export default function PublicShopPage({ slug }) {
             event_type: "view_shop",
             shop_id: s.data?._id,
           });
-        } catch {}
+        } catch (analyticsError) {
+          console.debug("Shop view analytics unavailable:", analyticsError);
+        }
       } catch (err) {
         setError(err?.response?.data?.detail || "Could not load shop");
       } finally {
@@ -402,13 +402,8 @@ export default function PublicShopPage({ slug }) {
             {visibleProducts.map((p) => {
               const isUB = p.product_type === "unit_based" && (p.selling_units || []).length;
               const isVR = p.product_type === "variant" && (p.variants || []).length;
-              const choice = pickerChoice[p._id] || {};
-              const selectedUnit = isUB
-                ? (p.selling_units.find((u) => u.label === choice.unit_label) || p.selling_units[0])
-                : null;
-              const selectedVariant = isVR
-                ? (p.variants.find((v) => v.name === choice.variant_name) || p.variants[0])
-                : null;
+              const selectedUnit = isUB ? p.selling_units[0] : null;
+              const selectedVariant = isVR ? p.variants[0] : null;
               const displayPrice = isUB
                 ? selectedUnit?.price
                 : isVR
@@ -1080,37 +1075,8 @@ const storeNameStyle = {
   maxWidth: "min(42vw, 260px)",
 };
 
-const storeActionsStyle = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "flex-end",
-  gap: 6,
-  flexWrap: "wrap",
-};
 
-const navActionStyle = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 5,
-  minHeight: 38,
-  padding: "7px 10px",
-  border: "1px solid #e2e8f0",
-  borderRadius: 8,
-  background: "#ffffff",
-  color: "#334155",
-  fontSize: 13,
-  fontWeight: 650,
-  cursor: "pointer",
-};
 
-const navActionLinkStyle = {
-  ...navActionStyle,
-  color: "#15803d",
-  textDecoration: "none",
-  borderColor: "#bbf7d0",
-  background: "#f0fdf4",
-};
 
 const panelCategoryStyle = (active) => ({
   width: "100%",
@@ -1146,60 +1112,11 @@ const shellStyle = {
   background: "#f8fafc",
   fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
 };
-const headerStyle = {
-  background: "#0f172a",
-  color: "white",
-  padding: "12px 20px",
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "center",
-};
 const heroBanner = {
   background: "linear-gradient(135deg, #0f766e 0%, #0e9488 50%, #14b8a6 100%)",
   color: "#fff",
   padding: "32px 24px",
   borderBottom: "1px solid rgba(255,255,255,0.08)",
-};
-const heroBannerInner = {
-  maxWidth: 1200,
-  margin: "0 auto",
-  display: "flex",
-  gap: 18,
-  alignItems: "center",
-  flexWrap: "wrap",
-};
-const heroLogo = {
-  width: 84,
-  height: 84,
-  borderRadius: 14,
-  objectFit: "cover",
-  boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
-  background: "#fff",
-};
-const heroTitle = {
-  margin: "4px 0 6px",
-  fontSize: "clamp(24px, 3.6vw, 34px)",
-  fontWeight: 800,
-  letterSpacing: "-0.01em",
-};
-const heroSubtitle = {
-  margin: 0,
-  fontSize: 15,
-  opacity: 0.95,
-  lineHeight: 1.5,
-  maxWidth: 720,
-};
-const heroChip = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-  background: "rgba(255,255,255,0.18)",
-  color: "#fff",
-  fontSize: 13,
-  fontWeight: 600,
-  padding: "6px 12px",
-  borderRadius: 999,
-  backdropFilter: "blur(6px)",
 };
 const cardStyle = {
   background: "white",
@@ -1227,22 +1144,6 @@ const footerStyle = {
   borderTop: "1px solid #1e293b",
   textAlign: "center",
 };
-const cartStyle = {
-  position: "fixed",
-  bottom: 16,
-  right: 16,
-  left: 16,
-  maxWidth: 320,
-  marginLeft: "auto",
-  background: "white",
-  border: "1px solid #e2e8f0",
-  borderRadius: 12,
-  padding: 14,
-  boxShadow: "0 8px 24px rgba(15,23,42,0.18)",
-  fontSize: 13,
-  color: "#0f172a",
-  zIndex: 50,
-};
 
 const qtyBtnStyle = {
   width: 28,
@@ -1260,17 +1161,6 @@ const qtyBtnStyle = {
   padding: 0,
 };
 
-const pillStyle = (active) => ({
-  padding: "8px 14px",
-  borderRadius: 999,
-  border: "none",
-  background: active ? "#0f172a" : "#e2e8f0",
-  color: active ? "white" : "#0f172a",
-  whiteSpace: "nowrap",
-  fontWeight: active ? 700 : 500,
-  cursor: "pointer",
-  fontSize: 13,
-});
 
 
 function PublicProductPickerModal({ product, onClose, onPick, formatKES }) {

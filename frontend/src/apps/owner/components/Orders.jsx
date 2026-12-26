@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import API from "../../../api/client";
 
 export default function Orders() {
@@ -8,7 +8,7 @@ export default function Orders() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       setLoading(true);
       const [oRes, sRes] = await Promise.all([
@@ -22,13 +22,13 @@ export default function Orders() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [filter]);
 
   useEffect(() => {
     load();
     const t = setInterval(load, 15000); // auto-refresh every 15s for "real-time" feel
     return () => clearInterval(t);
-  }, [filter]);
+  }, [load]);
 
   const setStatus = async (orderId, status) => {
     try {

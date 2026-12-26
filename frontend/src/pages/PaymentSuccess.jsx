@@ -10,15 +10,11 @@ import API from "../api/client";
  * when the webhook is slightly delayed.
  */
 export default function PaymentSuccess() {
-  const [state, setState] = useState("verifying");
   const params = new URLSearchParams(window.location.search);
   const reference = params.get("reference") || params.get("trxref");
-
+  const [state, setState] = useState(reference ? "verifying" : "no-ref");
   useEffect(() => {
-    if (!reference) {
-      setState("no-ref");
-      return;
-    }
+    if (!reference) return;
     API.post("/api/payments/paystack/verify", { reference })
       .then((r) => {
         if (r.data?.verified) setState("success");

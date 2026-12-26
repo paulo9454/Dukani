@@ -54,6 +54,7 @@ function App() {
 
   const path = window.location.pathname;
   const urlParams = new URLSearchParams(window.location.search);
+  const paystackReference = urlParams.get("reference") || urlParams.get("trxref");
   const shopIdFromUrl = urlParams.get("shopId");
 
   // =========================
@@ -101,7 +102,7 @@ function App() {
   // =========================
   useEffect(() => {
     if (!token) return;
-    const reference = urlParams.get("reference") || urlParams.get("trxref");
+    const reference = paystackReference;
     if (!reference) return;
     // Strip query params so a refresh doesn't re-verify.
     const cleanUrl = window.location.pathname;
@@ -129,7 +130,7 @@ function App() {
           toast("Could not verify the payment automatically.")
         );
       });
-  }, [token]);
+  }, [token, paystackReference]);
 
   // =========================
   // PUBLIC ROUTES — password recovery (must work without authentication)

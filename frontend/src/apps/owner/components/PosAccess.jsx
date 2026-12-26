@@ -4,18 +4,23 @@ import API from "../../../api/client";
 function PosAccess() {
   const [shops, setShops] = useState([]);
 
-  const loadShops = async () => {
-    try {
-      const res = await API.get("/api/owner/shops");
-      setShops(res.data || []);
-    } catch (err) {
-      console.error("Failed to load shops:", err);
-      setShops([]);
-    }
-  };
-
   useEffect(() => {
-    loadShops();
+    let active = true;
+
+    const fetchShops = async () => {
+      try {
+        const res = await API.get("/api/owner/shops");
+        if (active) setShops(res.data || []);
+      } catch (err) {
+        console.error("Failed to load shops:", err);
+        if (active) setShops([]);
+      }
+    };
+
+    fetchShops();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // The backend subscription service is the single source of truth.
@@ -46,7 +51,7 @@ function PosAccess() {
   };
 
   const launchPos = (shopId) => {
-    window.location.href = `/pos?shopId=${shopId}`;
+    window.location.assign(`/pos?shopId=${encodeURIComponent(shopId)}`);
   };
 
   return (

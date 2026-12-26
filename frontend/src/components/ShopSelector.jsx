@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getShops, createShop } from "../api/shops";
 
 function ShopSelector({ onSelect }) {
@@ -6,7 +6,7 @@ function ShopSelector({ onSelect }) {
   const [selected, setSelected] = useState("");
   const [newShopName, setNewShopName] = useState("");
 
-  const loadShops = async () => {
+  const loadShops = useCallback(async () => {
     try {
       const res = await getShops();
 
@@ -25,11 +25,12 @@ function ShopSelector({ onSelect }) {
     } catch (err) {
       console.error("Failed to load shops:", err);
     }
-  };
+  }, [onSelect]);
 
   useEffect(() => {
-    loadShops();
-  }, []);
+    const timeoutId = window.setTimeout(loadShops, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [loadShops]);
 
   const handleChange = (e) => {
     const shopId = e.target.value;

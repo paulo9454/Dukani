@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import API from "../../api/client";
 
 function ProductsApp({ user }) {
-  const [shopId, setShopId] = useState(user?.assigned_shop_ids?.[0] || "");
+  const shopId = user?.assigned_shop_ids?.[0] || "";
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -23,7 +23,7 @@ function ProductsApp({ user }) {
   // =========================
   // LOAD PRODUCTS
   // =========================
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!shopId) return;
 
     setLoading(true);
@@ -34,11 +34,12 @@ function ProductsApp({ user }) {
       console.error(err);
     }
     setLoading(false);
-  };
+  }, [shopId]);
 
   useEffect(() => {
-    load();
-  }, [shopId]);
+    const timeoutId = window.setTimeout(load, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [load]);
 
   // =========================
   // CREATE PRODUCT

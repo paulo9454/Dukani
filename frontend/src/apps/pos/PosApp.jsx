@@ -8,23 +8,21 @@ import { toast } from "../../utils/toast";
 import "../../receipt.css";
 
 function PosApp({ user, shopId }) {
-  const assignedShopId = useMemo(() => {
-    return shopId || user?.assigned_shop_ids?.[0] || "";
-  }, [shopId, user]);
-
-  const [activeShopId, setActiveShopId] = useState("");
+  const activeShopId = shopId || user?.assigned_shop_ids?.[0] || "";
   const [products, setProducts] = useState([]);
   const [cart, setCart] = useState([]);
   const [lastReceipt, setLastReceipt] = useState(null);
   const [search, setSearch] = useState("");
   const [priceMode, setPriceMode] = useState("retail");
-  const [categories, setCategories] = useState([]);
 const [activeCategory, setActiveCategory] = useState("all");
 
   const [activeIndex, setActiveIndex] = useState(0);
   const searchRef = useRef(null);
 
   const intervalRef = useRef(null);
+  const checkoutSequenceRef = useRef(0);
+  const checkoutHandlerRef = useRef(null);
+  const addProductHandlerRef = useRef(null);
 
   // ✅ NEW: payment state
   const [paymentMethod, setPaymentMethod] = useState("cash");
@@ -49,9 +47,6 @@ const [cashReceived, setCashReceived] = useState("");
 const [creditorsOpen, setCreditorsOpen] = useState(false);
 const [pickerProduct, setPickerProduct] = useState(null);
 
-  useEffect(() => {
-    if (assignedShopId) setActiveShopId(assignedShopId);
-  }, [assignedShopId]);
 
   const loadProducts = useCallback(async () => {
     try {
@@ -63,15 +58,7 @@ const [pickerProduct, setPickerProduct] = useState(null);
     }
   }, [activeShopId]);
   
-const loadCategories = useCallback(async () => {
-  try {
-    const res = await API.get(`/api/categories?shop_id=${activeShopId}`);
-    setCategories(res.data || []);
-  } catch (err) {
-    console.error(err);
-  }
-}, [activeShopId]);
-  // ✅ load creditors
+// ✅ load creditors
   const loadCreditors = useCallback(async () => {
     try {
       const res = await API.get(`/api/credit-customers?shop_id=${activeShopId}`);
@@ -105,11 +92,12 @@ const loadCategories = useCallback(async () => {
   useEffect(() => {
   if (!activeShopId) return;
 
-  // 🔹 Load once immediately
-  loadProducts();
-  loadCreditors();
-  loadCategories();
-  loadMillCardSettings();
+  // Defer initial requests so async loaders can update state after the effect.
+  const initialLoad = window.setTimeout(() => {
+    loadProducts();
+    loadCreditors();
+    loadMillCardSettings();
+  }, 0);
 
   // 🔹 Clear any old interval first
   if (intervalRef.current) {
@@ -122,10 +110,11 @@ const loadCategories = useCallback(async () => {
   }, 15000);
 
   return () => {
+    window.clearTimeout(initialLoad);
     clearInterval(intervalRef.current);
     intervalRef.current = null;
   };
-}, [activeShopId, loadProducts, loadCreditors, loadCategories, loadMillCardSettings]);
+}, [activeShopId, loadProducts, loadCreditors, loadMillCardSettings]);
   const filteredProducts = useMemo(() => {
   let result = products;
 
@@ -151,29 +140,6 @@ const loadCategories = useCallback(async () => {
     }
     return product.price || 0;
   };
-  const getCategoryName = (category_id) => {
-  const cat = categories.find((c) => String(c._id) === String(category_id));
-  return cat ? `${cat.icon || "📦"} ${cat.name}` : "Uncategorized";
-};
-
-  const getProductImage = (p) => {
-  if (!p) return null;
-
-  const img = p.image || p.image_url || (p.images && p.images[0]);
-
-  if (!img) return null;
-
-  // ✅ attach backend URL
-  if (img.startsWith("http")) return img;
-
-  // Migrate legacy /static/products paths → /api/static/products so they pass
-  // through the Emergent ingress (which only routes /api/* to backend).
-  const normalized = img.startsWith("/static/")
-    ? "/api" + img
-    : img;
-
-  return `${import.meta.env.VITE_BACKEND_URL || ""}${normalized}`;
-};
   const add = (product, choice = {}) => {
     let price = getPrice(product);
     let stock = product.stock ?? Infinity;
@@ -247,8 +213,6 @@ const loadCategories = useCallback(async () => {
     );
   };
 
-  const clearCart = () => setCart([]);
-
   // Decide whether to open the unit/variant picker or add directly.
   const handleAddClick = (product) => {
     const isUB =
@@ -290,11 +254,12 @@ const loadCategories = useCallback(async () => {
     try {
     if (creditLimitExceeded) {
   toast(
-    `Credit limit exceeded. Available: KES ${availableCredit}`,
+    "Credit limit exceeded for this customer.",
   );
   return;
 }
-      const idempotencyKey = Date.now().toString();
+      checkoutSequenceRef.current += 1;
+      const idempotencyKey = `${activeShopId}-${checkoutSequenceRef.current}`;
       if (paymentMethod === "mpesa" && !mpesaPhone) {
   toast("Enter M-Pesa phone number");
   return;
@@ -456,10 +421,17 @@ if (paymentMethod === "mill_card") {
   const creditLimitExceeded = false;
 
 useEffect(() => {
-  if (paymentMethod === "cash") {
-    setCashReceived(subtotal);
-  }
+  if (paymentMethod !== "cash") return undefined;
+  const timeoutId = window.setTimeout(() => setCashReceived(subtotal), 0);
+  return () => window.clearTimeout(timeoutId);
 }, [subtotal, paymentMethod]);
+  // Keep keyboard shortcuts pointed at the latest handlers without
+  // recreating the global keydown listener on every render.
+  useEffect(() => {
+    checkoutHandlerRef.current = checkout;
+    addProductHandlerRef.current = handleAddClick;
+  });
+
   useEffect(() => {
     const handler = (e) => {
       if (e.key === "/") {
@@ -478,17 +450,17 @@ useEffect(() => {
       }
 
       if (e.key === "Enter" && filteredProducts[activeIndex]) {
-        handleAddClick(filteredProducts[activeIndex]);
+        addProductHandlerRef.current?.(filteredProducts[activeIndex]);
       }
 
       if (e.ctrlKey && e.key === "Enter") {
-        checkout();
+        checkoutHandlerRef.current?.();
       }
     };
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [filteredProducts, activeIndex, cart, paymentMethod]);
+  }, [filteredProducts, activeIndex]);
 
   if (!activeShopId) {
     return <div style={{ padding: 20 }}>Loading shop...</div>;
@@ -612,7 +584,7 @@ useEffect(() => {
 </div>
 
         <div className="dk-pos-product-grid">
-  {filteredProducts.map((p, idx) => {
+  {filteredProducts.map((p) => {
     const isUB =
       p.product_type === "unit_based" &&
       (p.selling_units || []).length > 0;
