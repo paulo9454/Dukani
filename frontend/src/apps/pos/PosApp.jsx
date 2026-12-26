@@ -8,11 +8,7 @@ import { toast } from "../../utils/toast";
 import "../../receipt.css";
 
 function PosApp({ user, shopId }) {
-  const assignedShopId = useMemo(() => {
-    return shopId || user?.assigned_shop_ids?.[0] || "";
-  }, [shopId, user]);
-
-  const [activeShopId, setActiveShopId] = useState("");
+  const activeShopId = shopId || user?.assigned_shop_ids?.[0] || "";
   const [products, setProducts] = useState([]);
   const [cart, setCart] = useState([]);
   const [lastReceipt, setLastReceipt] = useState(null);
@@ -49,9 +45,6 @@ const [cashReceived, setCashReceived] = useState("");
 const [creditorsOpen, setCreditorsOpen] = useState(false);
 const [pickerProduct, setPickerProduct] = useState(null);
 
-  useEffect(() => {
-    if (assignedShopId) setActiveShopId(assignedShopId);
-  }, [assignedShopId]);
 
   const loadProducts = useCallback(async () => {
     try {
@@ -97,10 +90,12 @@ const [pickerProduct, setPickerProduct] = useState(null);
   useEffect(() => {
   if (!activeShopId) return;
 
-  // 🔹 Load once immediately
-  loadProducts();
-  loadCreditors();
-  loadMillCardSettings();
+  // Defer initial requests so async loaders can update state after the effect.
+  const initialLoad = window.setTimeout(() => {
+    loadProducts();
+    loadCreditors();
+    loadMillCardSettings();
+  }, 0);
 
   // 🔹 Clear any old interval first
   if (intervalRef.current) {
@@ -113,6 +108,7 @@ const [pickerProduct, setPickerProduct] = useState(null);
   }, 15000);
 
   return () => {
+    window.clearTimeout(initialLoad);
     clearInterval(intervalRef.current);
     intervalRef.current = null;
   };
@@ -423,9 +419,9 @@ if (paymentMethod === "mill_card") {
   const creditLimitExceeded = false;
 
 useEffect(() => {
-  if (paymentMethod === "cash") {
-    setCashReceived(subtotal);
-  }
+  if (paymentMethod !== "cash") return undefined;
+  const timeoutId = window.setTimeout(() => setCashReceived(subtotal), 0);
+  return () => window.clearTimeout(timeoutId);
 }, [subtotal, paymentMethod]);
   useEffect(() => {
     const handler = (e) => {
@@ -455,7 +451,7 @@ useEffect(() => {
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [filteredProducts, activeIndex, cart, paymentMethod]);
+  }, [filteredProducts, activeIndex, cart, paymentMethod, checkout, handleAddClick]);
 
   if (!activeShopId) {
     return <div style={{ padding: 20 }}>Loading shop...</div>;
