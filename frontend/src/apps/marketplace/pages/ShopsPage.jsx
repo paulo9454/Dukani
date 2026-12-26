@@ -15,7 +15,21 @@ function Shops() {
   };
 
   useEffect(() => {
-    load();
+    let active = true;
+
+    const loadShops = async () => {
+      try {
+        const res = await API.get("/api/owner/shops");
+        if (active) setShops(res.data || []);
+      } catch (err) {
+        console.error("Failed to load shops:", err);
+      }
+    };
+
+    loadShops();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const create = async () => {
