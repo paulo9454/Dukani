@@ -269,7 +269,12 @@ def test_subscription_reminder_is_visible_to_shop_owner(
 
     result = expiry_task.run_subscription_expiry_reminders(today=today)
 
-    assert result == {"created": 1, "skipped": 0}
+    assert result == {
+        "created": 1,
+        "skipped": 0,
+        "emails_sent": 0,
+        "emails_failed": 0,
+    }
 
     response = client.get(
         "/api/notifications",

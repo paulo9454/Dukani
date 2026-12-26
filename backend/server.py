@@ -20,6 +20,7 @@ from backend.services.seed import seed_full_data
 from backend.middleware.rate_limit import RateLimiterMiddleware
 from backend.middleware.security_headers import SecurityHeadersMiddleware
 from backend.tasks.order_cleanup import expire_stale_pending_orders
+from backend.tasks.subscription_expiry import run_subscription_expiry_reminders_once_per_day
 
 from backend.routers import (
     auth,
@@ -176,6 +177,16 @@ async def start_stale_order_cleanup_loop():
                     logger.info("expired stale pending orders count=%s", expired)
             except Exception:
                 logger.exception("stale pending order cleanup failed")
+
+            try:
+                reminder_result = await asyncio.to_thread(
+                    run_subscription_expiry_reminders_once_per_day
+                )
+                if reminder_result.get("ran"):
+                    logger.info("subscription reminders completed: %s", reminder_result)
+            except Exception:
+                logger.exception("subscription expiry reminder run failed")
+
             await asyncio.sleep(300)
 
     asyncio.create_task(cleanup_loop())
