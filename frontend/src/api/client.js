@@ -61,7 +61,7 @@ API.interceptors.response.use(
 
         original.headers.Authorization = `Bearer ${res.data.access_token}`;
         return API(original);
-      } catch (err) {
+      } catch {
         isRefreshing = false;
         localStorage.clear();
         window.location.href = "/login";
