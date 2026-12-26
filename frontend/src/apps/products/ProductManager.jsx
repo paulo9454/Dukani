@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   getProducts,
   createProduct,
@@ -23,7 +23,7 @@ function ProductsPage({ shopId }) {
   // =========================
   // LOAD PRODUCTS
   // =========================
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!shopId) return;
 
     try {
@@ -36,11 +36,11 @@ function ProductsPage({ shopId }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [shopId]);
 
   useEffect(() => {
     load();
-  }, [shopId]);
+  }, [load]);
 
   // =========================
   // CREATE PRODUCT (via modal)
