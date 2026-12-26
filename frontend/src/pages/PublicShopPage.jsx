@@ -402,13 +402,8 @@ export default function PublicShopPage({ slug }) {
             {visibleProducts.map((p) => {
               const isUB = p.product_type === "unit_based" && (p.selling_units || []).length;
               const isVR = p.product_type === "variant" && (p.variants || []).length;
-              const choice = pickerChoice[p._id] || {};
-              const selectedUnit = isUB
-                ? (p.selling_units.find((u) => u.label === choice.unit_label) || p.selling_units[0])
-                : null;
-              const selectedVariant = isVR
-                ? (p.variants.find((v) => v.name === choice.variant_name) || p.variants[0])
-                : null;
+              const selectedUnit = isUB ? p.selling_units[0] : null;
+              const selectedVariant = isVR ? p.variants[0] : null;
               const displayPrice = isUB
                 ? selectedUnit?.price
                 : isVR
@@ -1081,21 +1076,6 @@ const storeNameStyle = {
 };
 
 
-const navActionStyle = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 5,
-  minHeight: 38,
-  padding: "7px 10px",
-  border: "1px solid #e2e8f0",
-  borderRadius: 8,
-  background: "#ffffff",
-  color: "#334155",
-  fontSize: 13,
-  fontWeight: 650,
-  cursor: "pointer",
-};
 
 
 const panelCategoryStyle = (active) => ({
@@ -1181,17 +1161,6 @@ const qtyBtnStyle = {
   padding: 0,
 };
 
-const pillStyle = (active) => ({
-  padding: "8px 14px",
-  borderRadius: 999,
-  border: "none",
-  background: active ? "#0f172a" : "#e2e8f0",
-  color: active ? "white" : "#0f172a",
-  whiteSpace: "nowrap",
-  fontWeight: active ? 700 : 500,
-  cursor: "pointer",
-  fontSize: 13,
-});
 
 
 function PublicProductPickerModal({ product, onClose, onPick, formatKES }) {
