@@ -121,6 +121,7 @@ export default function Subscriptions() {
             const hasDays = shop.subscription_days_left !== null &&
               shop.subscription_days_left !== undefined &&
               Number.isFinite(days);
+            const trialActive = label === "Free trial" && hasDays && days > 0;
 
             return (
               <section key={shop._id} data-testid={`subscription-shop-${shop._id}`} style={panelStyle}>
@@ -143,6 +144,22 @@ export default function Subscriptions() {
                   </div>
                   <span style={{ color: "#94a3b8", fontSize: 11, overflowWrap: "anywhere" }}>Shop ID: {shop._id}</span>
                 </div>
+
+                {trialActive && (
+                  <p
+                    role="status"
+                    style={{
+                      margin: "14px 0 0",
+                      padding: "10px 12px",
+                      borderRadius: 8,
+                      color: "#854d0e",
+                      background: "#fef9c3",
+                      fontSize: 13,
+                    }}
+                  >
+                    Your free trial is still active. Paid checkout becomes available after the trial expires.
+                  </p>
+                )}
 
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 12, marginTop: 18 }}>
                   {PLANS.map((plan) => {
@@ -178,7 +195,7 @@ export default function Subscriptions() {
                         <button
                           type="button"
                           data-testid={`subscribe-${shop._id}-${plan.id}`}
-                          disabled={Boolean(busyKey)}
+                          disabled={Boolean(busyKey) || trialActive}
                           onClick={() => startCheckout(shop, plan)}
                           style={{
                             ...primaryButton,
@@ -187,7 +204,13 @@ export default function Subscriptions() {
                             cursor: busyKey ? "wait" : "pointer",
                           }}
                         >
-                          {busy ? "Connecting to Paystack…" : isCurrent ? "Renew this plan" : `Choose ${plan.name}`}
+                          {busy
+                            ? "Connecting to Paystack…"
+                            : trialActive
+                              ? "Available after trial"
+                              : isCurrent
+                                ? "Renew this plan"
+                                : `Choose ${plan.name}`}
                         </button>
                       </article>
                     );
