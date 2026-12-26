@@ -220,7 +220,6 @@ function ProductsPage({ shopId }) {
       {showModal && (
         <ProductModal
   product={editProduct}
-  categories={categories}
   onClose={() => {
     setShowModal(false);
     setEditProduct(null);
