@@ -179,7 +179,9 @@ async def start_stale_order_cleanup_loop():
                 logger.exception("stale pending order cleanup failed")
 
             try:
-                reminder_result = run_subscription_expiry_reminders_once_per_day()
+                reminder_result = await asyncio.to_thread(
+                    run_subscription_expiry_reminders_once_per_day
+                )
                 if reminder_result.get("ran"):
                     logger.info("subscription reminders completed: %s", reminder_result)
             except Exception:
