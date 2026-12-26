@@ -21,6 +21,8 @@ const [activeCategory, setActiveCategory] = useState("all");
 
   const intervalRef = useRef(null);
   const checkoutSequenceRef = useRef(0);
+  const checkoutHandlerRef = useRef(null);
+  const addProductHandlerRef = useRef(null);
 
   // ✅ NEW: payment state
   const [paymentMethod, setPaymentMethod] = useState("cash");
@@ -423,6 +425,9 @@ useEffect(() => {
   const timeoutId = window.setTimeout(() => setCashReceived(subtotal), 0);
   return () => window.clearTimeout(timeoutId);
 }, [subtotal, paymentMethod]);
+  checkoutHandlerRef.current = checkout;
+  addProductHandlerRef.current = handleAddClick;
+
   useEffect(() => {
     const handler = (e) => {
       if (e.key === "/") {
@@ -441,17 +446,17 @@ useEffect(() => {
       }
 
       if (e.key === "Enter" && filteredProducts[activeIndex]) {
-        handleAddClick(filteredProducts[activeIndex]);
+        addProductHandlerRef.current?.(filteredProducts[activeIndex]);
       }
 
       if (e.ctrlKey && e.key === "Enter") {
-        checkout();
+        checkoutHandlerRef.current?.();
       }
     };
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [filteredProducts, activeIndex, cart, paymentMethod, checkout, handleAddClick]);
+  }, [filteredProducts, activeIndex]);
 
   if (!activeShopId) {
     return <div style={{ padding: 20 }}>Loading shop...</div>;
