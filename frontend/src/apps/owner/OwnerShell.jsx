@@ -8,6 +8,7 @@ import Sales from "./components/Sales";
 import PosAccess from "./components/PosAccess";
 import Orders from "./components/Orders";
 import CreditorsPanel from "../../components/CreditorsPanel";
+import Subscriptions from "./components/Subscriptions";
 
 import ProductsPage from "../inventory/ProductsPage";
 import API from "../../api/client";
@@ -88,6 +89,8 @@ function OwnerShell() {
         return <Dashboard />;
       case "shops":
         return <Shops />;
+      case "subscriptions":
+        return <Subscriptions />;
       case "shopkeepers":
         return <AssignShopkeepers />;
       case "assignments":
@@ -205,6 +208,7 @@ function OwnerShell() {
         <h3 style={{ marginTop: 0, color: "#fff" }}>🏪 Owner Panel</h3>
         <Tab id="dashboard" label="📊 Dashboard" testid="tab-dashboard" />
         <Tab id="shops" label="🏪 Shops" testid="tab-shops" />
+        <Tab id="subscriptions" label="💳 Subscriptions" testid="tab-subscriptions" />
         <Tab id="shopkeepers" label="👥 Shopkeepers" testid="tab-shopkeepers" />
         <Tab id="assignments" label="🔗 Assignments" testid="tab-assignments" />
         <Tab id="inventory" label="📦 Inventory" testid="tab-inventory" />
