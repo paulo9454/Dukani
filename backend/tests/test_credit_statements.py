@@ -50,7 +50,7 @@ def test_statement_uses_current_balance_and_whatsapp_link(credit_statement_api):
     assert data["customer_name"] == "Amina"
     assert data["shop_name"] == "Rose Shop"
     assert "KES 650.00" in data["message"]
-    assert data["whatsapp_url"].startswith("https://wa.me/?text=")
+    assert data["whatsapp_url"].startswith("https://wa.me/254712345678?text=")
     assert len(data["transactions"]) == 1
 
 
@@ -97,4 +97,4 @@ def test_reminder_setting_is_shop_owner_scoped(credit_statement_api):
         json={"enabled": True},
     )
     assert response.status_code == 403
-    assert db.shops.find_one({"_id": "shop-b"})["credit_reminders_enabled"] is None
+    assert db.shops.find_one({"_id": "shop-b"}).get("credit_reminders_enabled") is None
