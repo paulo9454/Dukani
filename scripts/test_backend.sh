@@ -21,4 +21,9 @@ assert os.environ.get("DB_NAME", "").endswith("_test")
 print("Safe test configuration confirmed: isolated mongomock / dukani_test")
 PY
 
-pytest backend/tests -q
+# Ignore historical backup scripts and the credits/trial integration suite.
+# That suite calls a separately deployed API and connects directly to MongoDB;
+# it must only run against an explicitly provisioned disposable test service/DB.
+pytest backend/tests -q \
+  --ignore=backend/tests/_test_backups \
+  --ignore=backend/tests/test_credits_trial.py
