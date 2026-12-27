@@ -6,15 +6,13 @@ import { copyShopLink as _unused } from "../utils/share";
 const POLL_TIMEOUT_SECS = 90;
 
 // Build the payment method list for the ONLINE storefront.
-// Manual M-Pesa is intentionally NOT offered here — online customers must
-// pay digitally (STK push) or pay on pickup. Manual M-Pesa stays available
-// in the in-shop POS where the shopkeeper can verify the SMS in person.
+// Online checkout offers verified M-Pesa STK Push when configured, plus pay on delivery.
 function availableMethods(shop) {
   const methods = [];
   if (shop?.mpesa_configured) {
     methods.push({ v: "mpesa", l: "🟢 M-Pesa (Instant)" });
   }
-  methods.push({ v: "cash", l: "💵 Pay on pickup" });
+  methods.push({ v: "cash", l: "🚚 Pay on delivery" });
   return methods;
 }
 
@@ -108,6 +106,7 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
         shop_slug: slug,
         payment_method: method,
         customer_info: { name: name || "Customer", phone: clean },
+        expected_total: Number(total.toFixed(2)),
         items: cart.map((c) => ({
           product_id: c._id,
           quantity: c.qty,
@@ -226,7 +225,7 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
             <p><b>Receipt:</b>{" "}<code>{result.receipt_number || result.order_id.slice(0, 8)}</code></p>
             <p><b>Total:</b> {formatKES(result.total)}</p>
             <p><b>Phone:</b> {result.phone}</p>
-            <p style={{ color: "#15803d" }}>Order placed. Pay on pickup.</p>
+            <p style={{ color: "#15803d" }}>Order placed. Pay on delivery. The shop will confirm payment when received.</p>
             <a
               href={`/track/${result.order_id}?contact=${encodeURIComponent(result.phone)}`}
               data-testid="checkout-track-link"
@@ -562,7 +561,7 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
             {loading
               ? "⏳ Sending…"
               : method === "cash"
-              ? `Place order (${formatKES(total)})`
+              ? `Place order · Pay on delivery (${formatKES(total)})`
               : method === "mpesa_manual"
               ? `Show M-Pesa details (${formatKES(total)})`
               : `Pay ${formatKES(total)}`}
@@ -580,7 +579,7 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
             flexWrap: "wrap",
           }}
         >
-          <span>🔒 Secure checkout · M-Pesa</span>
+          <span>🔒 Secure checkout · M-Pesa or pay on delivery</span>
         </div>
       </div>
     </div>
