@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from backend.server import app
 from backend.core.security import create_access_token
 from backend.core import deps
-from backend.routers import credit_statements
+from backend.routers import credit_statements, notifications
 from backend.tasks import credit_statement_reminders
 
 
@@ -17,6 +17,7 @@ def credit_statement_api(monkeypatch):
     db = mongo["dukani_credit_statement_test"]
     monkeypatch.setattr(deps, "get_db", lambda: db)
     monkeypatch.setattr(credit_statements, "get_db", lambda: db)
+    monkeypatch.setattr(notifications, "get_db", lambda: db)
     monkeypatch.setattr(credit_statement_reminders, "get_db", lambda: db)
     client = TestClient(app)
 
