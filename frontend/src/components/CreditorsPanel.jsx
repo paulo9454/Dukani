@@ -20,6 +20,8 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
   const [historyFor, setHistoryFor] = useState(null);
   const [millCardsFor, setMillCardsFor] = useState(null);
   const [statementFor, setStatementFor] = useState(null);
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
+  const [settingsBusy, setSettingsBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -38,6 +40,33 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
   }, [scopeShopId, filter]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!scopeShopId) {
+      setRemindersEnabled(false);
+      return;
+    }
+    let cancelled = false;
+    API.get(`/api/credit-statements/shop/${scopeShopId}/settings`)
+      .then((res) => { if (!cancelled) setRemindersEnabled(res.data?.enabled === true); })
+      .catch(() => { if (!cancelled) setRemindersEnabled(false); });
+    return () => { cancelled = true; };
+  }, [scopeShopId]);
+
+  const toggleReminders = async () => {
+    if (!scopeShopId) return alert("Select one shop to configure reminders.");
+    setSettingsBusy(true);
+    try {
+      const res = await API.put(`/api/credit-statements/shop/${scopeShopId}/settings`, {
+        enabled: !remindersEnabled,
+      });
+      setRemindersEnabled(res.data?.enabled === true);
+    } catch (err) {
+      alert(err?.response?.data?.detail || "Could not update reminder settings.");
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
 
   const recordPayment = async (c) => {
     const method = window.prompt(
@@ -144,6 +173,22 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
             </button>
           )}
         </div>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 12, padding: 10, background: "#eff6ff", borderRadius: 8 }}>
+        <div style={{ fontSize: 13 }}>
+          <b>14-day statement reminders</b>
+          <div style={{ color: "#475569" }}>Creates an in-app reminder for the owner to review and share. WhatsApp is never sent automatically.</div>
+        </div>
+        <button
+          type="button"
+          onClick={toggleReminders}
+          disabled={settingsBusy || !scopeShopId}
+          style={btn(remindersEnabled ? "#15803d" : "#475569", settingsBusy || !scopeShopId)}
+          data-testid="credit-reminders-toggle"
+        >
+          {settingsBusy ? "Saving…" : remindersEnabled ? "Enabled · Turn off" : "Turn on"}
+        </button>
       </div>
 
       <div style={summaryStrip}>
