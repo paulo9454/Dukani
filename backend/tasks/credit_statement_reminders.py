@@ -27,24 +27,20 @@ def run_credit_statement_reminders(today=None):
                 {"credit_id": credit_id, "shop_id": shop_id},
                 sort=[("created_at", -1)],
             )
-            if last:
-                try:
-                    last_date = datetime.fromisoformat(last["created_at"].replace("Z", "+00:00")).date()
-                except (ValueError, TypeError, KeyError):
-                    last_date = today
-                if (today - last_date).days < INTERVAL_DAYS:
-                    continue
-            prior_notice = db.notifications.find_one(
+            activity_dates = []
+            for activity in (last, db.notifications.find_one(
                 {"shop_id": shop_id, "credit_id": credit_id, "type": "CREDIT_STATEMENT_DUE"},
                 sort=[("created_at", -1)],
-            )
-            if prior_notice:
-                try:
-                    notice_date = datetime.fromisoformat(prior_notice["created_at"].replace("Z", "+00:00")).date()
-                except (ValueError, TypeError, KeyError):
-                    notice_date = today
-                if (today - notice_date).days < INTERVAL_DAYS:
-                    continue
+            )):
+                if activity and activity.get("created_at"):
+                    try:
+                        activity_dates.append(
+                            datetime.fromisoformat(activity["created_at"].replace("Z", "+00:00")).date()
+                        )
+                    except (ValueError, TypeError):
+                        continue
+            if activity_dates and (today - max(activity_dates)).days < INTERVAL_DAYS:
+                continue
             key = f"credit-statement:{shop_id}:{credit_id}:{today.isoformat()}"
             message = (
                 f"Prepare a credit statement for {credit.get('customer_name') or credit.get('name') or 'a customer'} "
