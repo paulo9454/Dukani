@@ -327,10 +327,18 @@ function StatementModal({ credit, onClose }) {
 
   const openWhatsApp = async () => {
     if (!statement?.whatsapp_url) return;
+    // Open synchronously during the click so popup blockers allow the tab.
+    const whatsappWindow = window.open("about:blank", "_blank");
+    if (!whatsappWindow) {
+      alert("Your browser blocked the WhatsApp tab. Allow pop-ups for Dukani and try again.");
+      return;
+    }
+    whatsappWindow.opener = null;
     try {
       await API.post(`/api/credit-statements/${credit._id}/prepared`);
-      window.open(statement.whatsapp_url, "_blank", "noopener,noreferrer");
+      whatsappWindow.location.href = statement.whatsapp_url;
     } catch (err) {
+      whatsappWindow.close();
       alert(err?.response?.data?.detail || "Could not prepare statement.");
     }
   };
@@ -347,6 +355,38 @@ function StatementModal({ credit, onClose }) {
             <div style={{ marginTop: 8, color: "#475569" }}>Outstanding balance</div>
             <div style={{ fontSize: 24, fontWeight: 800 }}>KES {Number(statement.balance).toLocaleString()}</div>
             <div style={{ fontSize: 12, color: "#64748b" }}>As of {statement.as_of?.slice(0, 10)}</div>
+          </div>
+          <div style={{ marginBottom: 12 }}>
+            <b style={{ fontSize: 13 }}>Transaction history</b>
+            {!statement.transactions?.length ? (
+              <p style={{ color: "#64748b", fontSize: 13 }}>No transaction details recorded.</p>
+            ) : (
+              <div style={{ maxHeight: 220, overflowY: "auto", marginTop: 6, display: "grid", gap: 6 }}>
+                {statement.transactions.map((row) => {
+                  const amount = Number(row.signed_amount ?? (
+                    ["credit_payment", "cash_paid"].includes(row.type)
+                      ? -Math.abs(row.amount || 0)
+                      : Math.abs(row.amount || 0)
+                  ));
+                  const isPayment = amount < 0;
+                  return (
+                    <div key={row._id} style={{ display: "flex", justifyContent: "space-between", gap: 10, borderBottom: "1px solid #e2e8f0", padding: "7px 2px", fontSize: 12 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <b>{isPayment ? "Payment" : "Credit added"}</b>
+                        <div style={{ color: "#64748b" }}>
+                          {row.date || row.created_at?.slice(0, 10) || "Date unavailable"}
+                          {row.method ? ` · ${row.method}` : ""}
+                          {row.description ? ` · ${row.description}` : ""}
+                        </div>
+                      </div>
+                      <b style={{ whiteSpace: "nowrap", color: isPayment ? "#15803d" : "#b91c1c" }}>
+                        {isPayment ? "−" : "+"}KES {Math.abs(amount).toLocaleString()}
+                      </b>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
           <div style={{ whiteSpace: "pre-wrap", border: "1px solid #e2e8f0", borderRadius: 8, padding: 12, fontSize: 13 }}>
             {statement.message}
