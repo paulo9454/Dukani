@@ -41,21 +41,43 @@ def _credit_for_user(db, user, credit_id):
 def get_statement(credit_id: str, user=Depends(require_roles("owner", "admin"))):
     db = get_db()
     credit, shop = _credit_for_user(db, user, credit_id)
+    scope = {"shop_id": credit.get("shop_id"), "$or": [{"credit_id": credit_id}, {"ledger_id": credit_id}]}
     rows = list(db.credit_payments_history.find(
-        {"$or": [{"credit_id": credit_id}, {"ledger_id": credit_id}]},
+        scope,
         {"_id": 1, "amount": 1, "method": 1, "type": 1, "created_at": 1},
     ).sort("created_at", -1).limit(100))
     ledger_rows = list(db.credit_ledger.find(
-        {"$or": [{"credit_id": credit_id}, {"ledger_id": credit_id}]},
+        scope,
         {"_id": 1, "amount": 1, "signed_amount": 1, "type": 1, "description": 1, "date": 1, "created_at": 1},
     ).sort("created_at", -1).limit(100))
     rows = sorted(rows + ledger_rows, key=lambda row: row.get("created_at") or "", reverse=True)[:100]
     balance = round(float(credit.get("balance") or 0), 2)
     now = datetime.now(timezone.utc).isoformat()
+
+    def transaction_label(row):
+        entry_type = row.get("type") or "transaction"
+        if row.get("signed_amount") is not None:
+            signed = float(row.get("signed_amount") or 0)
+        elif entry_type in {"credit_payment", "cash_paid"}:
+            signed = -abs(float(row.get("amount") or 0))
+        else:
+            signed = abs(float(row.get("amount") or 0))
+        direction = "Payment" if signed < 0 else "Credit"
+        method = row.get("method")
+        detail = f" ({method})" if method else ""
+        description = row.get("description")
+        if description:
+            detail += f" — {description}"
+        date = row.get("date") or (row.get("created_at") or "")[:10] or "Date unavailable"
+        return f"{date}: {direction} KES {abs(signed):,.2f}{detail}"
+
+    statement_lines = [transaction_label(row) for row in rows[:12]]
+    transaction_text = "\n".join(statement_lines) if statement_lines else "No transaction details recorded."
     message = (
         f"Hello {credit.get('customer_name') or credit.get('name') or 'Customer'},\n\n"
-        f"This is a friendly statement from {shop.get('name') or 'our shop'}. "
-        f"Your outstanding credit balance is KES {balance:,.2f} as of {now[:10]}.\n\n"
+        f"Credit statement from {shop.get('name') or 'our shop'} as of {now[:10]}:\n\n"
+        f"{transaction_text}\n\n"
+        f"Outstanding balance: KES {balance:,.2f}\n\n"
         "If you have already paid, kindly contact us so we can update our records. Thank you."
     )
     return {
