@@ -329,17 +329,74 @@ export default function PublicShopPage({ slug }) {
       </header>
 
       {/* SHOP HERO — owner-branded storefront */}
-      <div
+      <section
+        aria-label={`${shop?.name || "Shop"} introduction`}
         style={{
           ...heroBanner,
+          minHeight: 250,
+          display: "flex",
+          alignItems: "center",
           backgroundImage: shop?.banner
-            ? `linear-gradient(rgba(15,23,42,0.68), rgba(15,23,42,0.76)), url("${shop.banner}")`
-            : undefined,
+            ? `linear-gradient(90deg, rgba(8,35,31,0.88), rgba(8,35,31,0.48)), url("${shop.banner}")`
+            : "linear-gradient(120deg, #0f766e 0%, #115e59 55%, #164e63 100%)",
           backgroundSize: "cover",
           backgroundPosition: "center",
+          padding: "clamp(30px, 5vw, 64px) clamp(20px, 5vw, 64px)",
         }}
       >
-      </div>
+        <div style={{ width: "100%", maxWidth: 1200, margin: "0 auto" }}>
+          <div style={{ maxWidth: 680 }}>
+            <span style={{
+              display: "inline-block",
+              marginBottom: 12,
+              padding: "6px 11px",
+              border: "1px solid rgba(255,255,255,0.35)",
+              borderRadius: 999,
+              color: "#ecfdf5",
+              fontSize: 12,
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+            }}>
+              Welcome to our store
+            </span>
+            <h1 style={{
+              margin: "0 0 12px",
+              color: "#ffffff",
+              fontSize: "clamp(30px, 5vw, 48px)",
+              lineHeight: 1.08,
+              letterSpacing: "-0.035em",
+            }}>
+              {shop?.name || "Discover our collection"}
+            </h1>
+            <p style={{
+              margin: "0 0 22px",
+              maxWidth: 580,
+              color: "rgba(255,255,255,0.9)",
+              fontSize: "clamp(15px, 2vw, 18px)",
+              lineHeight: 1.65,
+            }}>
+              {shop?.description || "Browse our products and find something you'll love."}
+            </p>
+            <button
+              type="button"
+              onClick={() => document.getElementById("shop-products")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              style={{
+                minHeight: 46,
+                padding: "11px 20px",
+                border: "1px solid #ffffff",
+                borderRadius: 9,
+                background: "#ffffff",
+                color: "#115e59",
+                fontWeight: 800,
+                cursor: "pointer",
+              }}
+            >
+              Explore products
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* EXPANDABLE PRODUCT SEARCH */}
       {searchOpen && (
@@ -379,10 +436,18 @@ export default function PublicShopPage({ slug }) {
       )}
 
       {/* PRODUCTS GRID */}
-      <div style={{ padding: "20px 24px 100px", maxWidth: 1200, margin: "0 auto" }}>
-        <h2 style={{ marginTop: 0, color: "#0f172a", fontSize: 22 }}>
-          Shop products
-        </h2>
+      <section id="shop-products" style={{ padding: "clamp(28px, 4vw, 48px) clamp(16px, 3vw, 24px) 88px", maxWidth: 1280, margin: "0 auto", scrollMarginTop: 84 }}>
+        <div style={{ display: "flex", alignItems: "end", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginBottom: 22 }}>
+          <div>
+            <p style={{ margin: "0 0 5px", color: "#0f766e", fontSize: 12, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase" }}>Our collection</p>
+            <h2 style={{ margin: 0, color: "#0f172a", fontSize: "clamp(23px, 3vw, 30px)" }}>
+              Shop products
+            </h2>
+          </div>
+          <p style={{ margin: 0, color: "#64748b", fontSize: 14 }}>
+            {visibleProducts.length} {visibleProducts.length === 1 ? "product" : "products"}
+          </p>
+        </div>
 
         {visibleProducts.length === 0 ? (
           <p style={{ color: "#475569" }}>
@@ -444,7 +509,7 @@ export default function PublicShopPage({ slug }) {
                   style={cardStyle}
                 >
                   <div style={{ position: "relative", borderRadius: 8, overflow: "hidden", background: "#f1f5f9" }}>
-                    <ProductImage product={p} alt={p.name} height={100} />
+                    <ProductImage product={p} alt={p.name} height={190} style={{ borderRadius: 8 }} />
                     {!inStock && (
                       <span style={outOfStockBadge}>Out of stock</span>
                     )}
@@ -541,7 +606,7 @@ export default function PublicShopPage({ slug }) {
             })}
           </div>
         )}
-      </div>
+      </section>
 
       {pickerProduct && (
         <PublicProductPickerModal
