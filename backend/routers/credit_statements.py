@@ -11,6 +11,20 @@ from backend.services.audit import audit_log
 router = APIRouter(prefix="/api/credit-statements", tags=["credit-statements"])
 
 
+def _whatsapp_number(value):
+    raw = str(value or "").strip()
+    if not raw or not all(ch.isdigit() or ch in "+ ().-" for ch in raw):
+        return ""
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if digits.startswith("0") and len(digits) == 10:
+        return "254" + digits[1:]
+    if digits.startswith("254") and len(digits) == 12:
+        return digits
+    if raw.startswith("+") and 10 <= len(digits) <= 15:
+        return digits
+    return ""
+
+
 def _credit_for_user(db, user, credit_id):
     credit = db.credit_customers.find_one({"_id": credit_id})
     if not credit:
@@ -54,7 +68,7 @@ def get_statement(credit_id: str, user=Depends(require_roles("owner", "admin")))
         "as_of": now,
         "transactions": rows,
         "message": message,
-        "whatsapp_url": f"https://wa.me/?text={quote(message)}",
+        "whatsapp_url": f"https://wa.me/{_whatsapp_number(credit.get('phone'))}?text={quote(message)}" if _whatsapp_number(credit.get("phone")) else f"https://wa.me/?text={quote(message)}",
     }
 
 
