@@ -19,6 +19,9 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
   const [showAdd, setShowAdd] = useState(false);
   const [historyFor, setHistoryFor] = useState(null);
   const [millCardsFor, setMillCardsFor] = useState(null);
+  const [statementFor, setStatementFor] = useState(null);
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
+  const [settingsBusy, setSettingsBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -37,6 +40,33 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
   }, [scopeShopId, filter]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!scopeShopId) {
+      setRemindersEnabled(false);
+      return;
+    }
+    let cancelled = false;
+    API.get(`/api/credit-statements/shop/${scopeShopId}/settings`)
+      .then((res) => { if (!cancelled) setRemindersEnabled(res.data?.enabled === true); })
+      .catch(() => { if (!cancelled) setRemindersEnabled(false); });
+    return () => { cancelled = true; };
+  }, [scopeShopId]);
+
+  const toggleReminders = async () => {
+    if (!scopeShopId) return alert("Select one shop to configure reminders.");
+    setSettingsBusy(true);
+    try {
+      const res = await API.put(`/api/credit-statements/shop/${scopeShopId}/settings`, {
+        enabled: !remindersEnabled,
+      });
+      setRemindersEnabled(res.data?.enabled === true);
+    } catch (err) {
+      alert(err?.response?.data?.detail || "Could not update reminder settings.");
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
 
   const recordPayment = async (c) => {
     const method = window.prompt(
@@ -145,6 +175,22 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
         </div>
       </div>
 
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 12, padding: 10, background: "#eff6ff", borderRadius: 8 }}>
+        <div style={{ fontSize: 13 }}>
+          <b>14-day statement reminders</b>
+          <div style={{ color: "#475569" }}>Creates an in-app reminder for the owner to review and share. WhatsApp is never sent automatically.</div>
+        </div>
+        <button
+          type="button"
+          onClick={toggleReminders}
+          disabled={settingsBusy || !scopeShopId}
+          style={btn(remindersEnabled ? "#15803d" : "#475569", settingsBusy || !scopeShopId)}
+          data-testid="credit-reminders-toggle"
+        >
+          {settingsBusy ? "Saving…" : remindersEnabled ? "Enabled · Turn off" : "Turn on"}
+        </button>
+      </div>
+
       <div style={summaryStrip}>
         Total outstanding · <span style={{ color: "#b45309" }}>KES {totalOwed.toLocaleString()}</span>
         <span style={{ marginLeft: 16, color: "#475569", fontWeight: 400 }}>
@@ -202,6 +248,14 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
                   🕓 History
                 </button>
                 <button
+                  onClick={() => setStatementFor(c)}
+                  data-testid={`creditor-${c._id}-statement`}
+                  style={btn("#2563eb")}
+                  disabled={(c.balance || 0) <= 0}
+                >
+                  📄 Statement / WhatsApp
+                </button>
+                <button
                   onClick={() => setMillCardsFor(c)}
                   data-testid={`creditor-${c._id}-accept-mill-cards`}
                   style={btn("#0f766e")}
@@ -230,6 +284,12 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
           onClose={() => setHistoryFor(null)}
         />
       )}
+      {statementFor && (
+        <StatementModal
+          credit={statementFor}
+          onClose={() => setStatementFor(null)}
+        />
+      )}
       {millCardsFor && (
         <MillCardsModal
           credit={millCardsFor}
@@ -241,6 +301,106 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
         />
       )}
     </div>
+  );
+}
+
+
+function StatementModal({ credit, onClose }) {
+  const [statement, setStatement] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await API.get(`/api/credit-statements/${credit._id}`);
+        if (!cancelled) setStatement(res.data);
+      } catch (err) {
+        if (!cancelled) setError(err?.response?.data?.detail || "Could not load statement.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [credit._id]);
+
+  const openWhatsApp = async () => {
+    if (!statement?.whatsapp_url) return;
+    // Open synchronously during the click so popup blockers allow the tab.
+    const whatsappWindow = window.open("about:blank", "_blank");
+    if (!whatsappWindow) {
+      alert("Your browser blocked the WhatsApp tab. Allow pop-ups for Dukani and try again.");
+      return;
+    }
+    whatsappWindow.opener = null;
+    try {
+      await API.post(`/api/credit-statements/${credit._id}/prepared`);
+      whatsappWindow.location.href = statement.whatsapp_url;
+    } catch (err) {
+      whatsappWindow.close();
+      alert(err?.response?.data?.detail || "Could not prepare statement.");
+    }
+  };
+
+  return (
+    <Modal onClose={onClose} title="📄 Customer credit statement">
+      {loading ? <p>Loading statement…</p> : error ? (
+        <p style={{ color: "#b91c1c" }}>{error}</p>
+      ) : statement ? (
+        <>
+          <div style={{ padding: 12, background: "#f8fafc", borderRadius: 8, marginBottom: 12 }}>
+            <b>{statement.customer_name}</b>
+            <div>{statement.shop_name}</div>
+            <div style={{ marginTop: 8, color: "#475569" }}>Outstanding balance</div>
+            <div style={{ fontSize: 24, fontWeight: 800 }}>KES {Number(statement.balance).toLocaleString()}</div>
+            <div style={{ fontSize: 12, color: "#64748b" }}>As of {statement.as_of?.slice(0, 10)}</div>
+          </div>
+          <div style={{ marginBottom: 12 }}>
+            <b style={{ fontSize: 13 }}>Transaction history</b>
+            {!statement.transactions?.length ? (
+              <p style={{ color: "#64748b", fontSize: 13 }}>No transaction details recorded.</p>
+            ) : (
+              <div style={{ maxHeight: 220, overflowY: "auto", marginTop: 6, display: "grid", gap: 6 }}>
+                {statement.transactions.map((row) => {
+                  const amount = Number(row.signed_amount ?? (
+                    ["credit_payment", "cash_paid"].includes(row.type)
+                      ? -Math.abs(row.amount || 0)
+                      : Math.abs(row.amount || 0)
+                  ));
+                  const isPayment = amount < 0;
+                  return (
+                    <div key={row._id} style={{ display: "flex", justifyContent: "space-between", gap: 10, borderBottom: "1px solid #e2e8f0", padding: "7px 2px", fontSize: 12 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <b>{isPayment ? "Payment" : "Credit added"}</b>
+                        <div style={{ color: "#64748b" }}>
+                          {row.date || row.created_at?.slice(0, 10) || "Date unavailable"}
+                          {row.method ? ` · ${row.method}` : ""}
+                          {row.description ? ` · ${row.description}` : ""}
+                        </div>
+                      </div>
+                      <b style={{ whiteSpace: "nowrap", color: isPayment ? "#15803d" : "#b91c1c" }}>
+                        {isPayment ? "−" : "+"}KES {Math.abs(amount).toLocaleString()}
+                      </b>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div style={{ whiteSpace: "pre-wrap", border: "1px solid #e2e8f0", borderRadius: 8, padding: 12, fontSize: 13 }}>
+            {statement.message}
+          </div>
+          <p style={{ fontSize: 12, color: "#64748b" }}>
+            WhatsApp opens with this message ready. Review it and press Send yourself. Dukani cannot confirm delivery.
+          </p>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <button onClick={onClose} style={btn("#475569")}>Close</button>
+            <button onClick={openWhatsApp} style={btn("#15803d")}>Open WhatsApp</button>
+          </div>
+        </>
+      ) : null}
+    </Modal>
   );
 }
 
