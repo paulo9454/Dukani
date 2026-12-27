@@ -34,6 +34,17 @@ def run_credit_statement_reminders(today=None):
                     last_date = today
                 if (today - last_date).days < INTERVAL_DAYS:
                     continue
+            prior_notice = db.notifications.find_one(
+                {"shop_id": shop_id, "credit_id": credit_id, "type": "CREDIT_STATEMENT_DUE"},
+                sort=[("created_at", -1)],
+            )
+            if prior_notice:
+                try:
+                    notice_date = datetime.fromisoformat(prior_notice["created_at"].replace("Z", "+00:00")).date()
+                except (ValueError, TypeError, KeyError):
+                    notice_date = today
+                if (today - notice_date).days < INTERVAL_DAYS:
+                    continue
             key = f"credit-statement:{shop_id}:{credit_id}:{today.isoformat()}"
             message = (
                 f"Prepare a credit statement for {credit.get('customer_name') or credit.get('name') or 'a customer'} "
