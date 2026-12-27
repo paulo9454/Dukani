@@ -135,13 +135,14 @@ def get_statement(credit_id: str, user=Depends(require_roles("owner", "admin")))
     # Preserve the account's authoritative current debt. Build a chronological
     # running balance from the recorded debt-affecting events for customer review.
     balance = round(float(credit.get("debt_balance", credit.get("balance")) or 0), 2)
-    running = 0.0
+    net_recorded_change = round(sum(float(event["signed_amount"]) for event in debt_events), 2)
+    opening_balance = round(max(balance - net_recorded_change, 0.0), 2)
+    running = opening_balance
     for event in debt_events:
-        running = round(running + float(event["signed_amount"]), 2)
-        event["running_balance"] = max(running, 0.0)
+        running = round(max(running + float(event["signed_amount"]), 0.0), 2)
+        event["running_balance"] = running
+    history_reconciles = (not debt_events) or abs(running - balance) < 0.02
     if debt_events:
-        # If legacy history is incomplete, do not present a misleading reconstructed
-        # balance as authoritative; flag the difference for the statement viewer.
         debt_events[-1]["current_balance"] = balance
     now = datetime.now(timezone.utc).isoformat()
 
@@ -172,6 +173,8 @@ def get_statement(credit_id: str, user=Depends(require_roles("owner", "admin")))
         "customer_name": credit.get("customer_name") or credit.get("name"),
         "phone": credit.get("phone") or "",
         "balance": balance,
+        "opening_balance": opening_balance,
+        "history_reconciles": history_reconciles,
         "as_of": now,
         "transactions": debt_events,
         "debt_transactions": debt_events,
