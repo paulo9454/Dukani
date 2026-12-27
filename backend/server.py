@@ -21,6 +21,7 @@ from backend.middleware.rate_limit import RateLimiterMiddleware
 from backend.middleware.security_headers import SecurityHeadersMiddleware
 from backend.tasks.order_cleanup import expire_stale_pending_orders
 from backend.tasks.subscription_expiry import run_subscription_expiry_reminders_once_per_day
+from backend.tasks.credit_statement_reminders import run_credit_statement_reminders
 
 from backend.routers import (
     auth,
@@ -30,6 +31,7 @@ from backend.routers import (
     credit,
     credits,
     credit_history,
+    credit_statements,
     damaged_stock,
     suppliers,
     notifications,
@@ -106,6 +108,7 @@ app.include_router(dashboard.router)
 app.include_router(credit.router)
 app.include_router(credits.router)
 app.include_router(credit_history.router)
+app.include_router(credit_statements.router)
 app.include_router(damaged_stock.router)
 app.include_router(suppliers.router)
 app.include_router(notifications.router)
@@ -184,6 +187,12 @@ async def start_stale_order_cleanup_loop():
                 )
                 if reminder_result.get("ran"):
                     logger.info("subscription reminders completed: %s", reminder_result)
+
+                credit_result = await asyncio.to_thread(
+                    run_credit_statement_reminders
+                )
+                if credit_result.get("created"):
+                    logger.info("credit statement reminders prepared: %s", credit_result)
             except Exception:
                 logger.exception("subscription expiry reminder run failed")
 
