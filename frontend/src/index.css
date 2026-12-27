@@ -369,6 +369,102 @@ img {
 }
 
 
+
+/* Storefront product-card refinement */
+.dk-public-shop-product-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 12px !important;
+  border-radius: 16px !important;
+  border: 1px solid #e5e7eb !important;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.045) !important;
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.dk-public-shop-product-card:hover {
+  transform: translateY(-3px);
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.09) !important;
+}
+
+.dk-public-shop-product-card > div:first-child {
+  border-radius: 12px !important;
+  background: #f1f5f9;
+}
+
+.dk-public-shop-product-card > div:first-child > div {
+  height: 190px !important;
+  border-radius: 12px !important;
+}
+
+.dk-public-shop-product-card h3 {
+  margin: 13px 0 5px !important;
+  font-size: 15px !important;
+  line-height: 1.4 !important;
+  font-weight: 700;
+}
+
+.dk-public-shop-product-card small {
+  font-size: 12px !important;
+  line-height: 1.45;
+}
+
+.dk-public-shop-product-card > div[style*="color: rgb(21, 128, 61)"] {
+  margin-top: 8px !important;
+  font-size: 18px !important;
+  letter-spacing: -0.02em;
+}
+
+.dk-public-shop-product-card button {
+  margin-top: auto !important;
+  min-height: 44px !important;
+  border-radius: 9px !important;
+  font-size: 14px !important;
+  font-weight: 750 !important;
+  transition: filter 150ms ease, transform 150ms ease;
+}
+
+.dk-public-shop-product-card button:not(:disabled):hover {
+  filter: brightness(0.94);
+}
+
+.dk-public-shop-product-card button:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+@media (max-width: 600px) {
+  .dk-public-shop-product-card {
+    padding: 9px !important;
+    border-radius: 13px !important;
+  }
+
+  .dk-public-shop-product-card > div:first-child > div {
+    height: 145px !important;
+  }
+
+  .dk-public-shop-product-card h3 {
+    font-size: 13px !important;
+  }
+
+  .dk-public-shop-product-card button {
+    min-height: 42px !important;
+    font-size: 12px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dk-public-shop-product-card,
+  .dk-public-shop-product-card button {
+    transition: none !important;
+  }
+
+  .dk-public-shop-product-card:hover,
+  .dk-public-shop-product-card button:active {
+    transform: none !important;
+  }
+}
+
 /* Responsive customer-facing eCommerce product grid */
 .dk-public-shop-product-grid {
   display: grid;
