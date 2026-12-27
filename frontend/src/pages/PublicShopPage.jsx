@@ -333,7 +333,7 @@ export default function PublicShopPage({ slug }) {
         aria-label={`${shop?.name || "Shop"} introduction`}
         style={{
           ...heroBanner,
-          minHeight: 250,
+          minHeight: 220,
           display: "flex",
           alignItems: "center",
           backgroundImage: shop?.banner
@@ -341,7 +341,7 @@ export default function PublicShopPage({ slug }) {
             : "linear-gradient(120deg, #0f766e 0%, #115e59 55%, #164e63 100%)",
           backgroundSize: "cover",
           backgroundPosition: "center",
-          padding: "clamp(30px, 5vw, 64px) clamp(20px, 5vw, 64px)",
+          padding: "clamp(26px, 4vw, 44px) clamp(18px, 4vw, 48px)",
         }}
       >
         <div style={{ width: "100%", maxWidth: 1200, margin: "0 auto" }}>
