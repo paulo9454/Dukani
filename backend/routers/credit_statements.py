@@ -41,7 +41,9 @@ def _credit_for_user(db, user, credit_id):
 def get_statement(credit_id: str, user=Depends(require_roles("owner", "admin"))):
     db = get_db()
     credit, shop = _credit_for_user(db, user, credit_id)
-    scope = {"shop_id": credit.get("shop_id"), "$or": [{"credit_id": credit_id}, {"ledger_id": credit_id}]}
+    # The credit record was tenant-validated above. Scope ledger lookups by its
+    # unique credit identifier so older history rows without shop_id remain visible.
+    scope = {"$or": [{"credit_id": credit_id}, {"ledger_id": credit_id}]}
     rows = list(db.credit_payments_history.find(
         scope,
         {"_id": 1, "amount": 1, "method": 1, "type": 1, "created_at": 1},
