@@ -11,13 +11,29 @@ except Exception:  # pragma: no cover
 _client = None
 
 
+def _testing_enabled() -> bool:
+    return os.getenv("TESTING", "0") == "1"
+
+
+def _is_isolated_test_database() -> bool:
+    return settings.db_name.endswith("_test")
+
+
 def get_client():
     global _client
     if _client is not None:
         return _client
 
-    testing = os.getenv("TESTING", "0") == "1"
-    if testing and mongomock:
+    if _testing_enabled():
+        if not _is_isolated_test_database():
+            raise RuntimeError(
+                "TESTING=1 requires DB_NAME to end with '_test'; "
+                "refusing to connect to a non-test database."
+            )
+        if mongomock is None:
+            raise RuntimeError(
+                "TESTING=1 requires mongomock; refusing to fall back to MongoDB."
+            )
         _client = mongomock.MongoClient()
     else:
         _client = MongoClient(settings.mongo_url)
@@ -26,8 +42,9 @@ def get_client():
 
 
 def get_db():
-    db = get_client()[settings.db_name]
-    return db
+    return get_client()[settings.db_name]
+
+
 def ensure_mill_card_indexes():
     """
     Ensure physical mill-card serial numbers are globally unique.
@@ -50,8 +67,6 @@ def ensure_mill_card_indexes():
         name="mill_cards_shop_status",
     )
 
-
-
     db.customer_account_transactions.create_index(
         [("type", 1), ("metadata.order_id", 1)],
         unique=True,
@@ -62,8 +77,35 @@ def ensure_mill_card_indexes():
         name="unique_pos_credit_order",
     )
 
+
 def reset_db():
-    db = get_db()
+    """
+    Clear test collections only.
+
+    This helper must never run against a real MongoDB connection or a
+    database whose name is not explicitly marked as a test database.
+    """
+    if not _testing_enabled():
+        raise RuntimeError(
+            "reset_db() is disabled unless TESTING=1; refusing to clear data."
+        )
+    if not _is_isolated_test_database():
+        raise RuntimeError(
+            "reset_db() requires DB_NAME to end with '_test'; "
+            "refusing to clear a non-test database."
+        )
+    if mongomock is None:
+        raise RuntimeError(
+            "reset_db() requires mongomock; refusing to clear a real database."
+        )
+
+    client = get_client()
+    if not isinstance(client, mongomock.MongoClient):
+        raise RuntimeError(
+            "reset_db() requires an isolated mongomock client; refusing to clear data."
+        )
+
+    db = client[settings.db_name]
 
     for col in [
         "users",
