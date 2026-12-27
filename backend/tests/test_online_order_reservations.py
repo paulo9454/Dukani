@@ -156,3 +156,37 @@ def test_unconfigured_mpesa_checkout_is_rejected():
         "shop_id": shop["_id"],
         "customer_info.phone": "0700000203",
     }) == 0
+
+def test_stale_checkout_total_rejects_order_and_rolls_back_stock():
+    shop, first, _ = create_test_shop_and_products()
+    db = get_db()
+
+    response = client.post("/api/orders/create", json={
+        "shop_slug": shop["slug"],
+        "payment_method": "cash",
+        "expected_total": 90,
+        "items": [{
+            "product_id": first["_id"],
+            "quantity": 1,
+        }],
+        "customer_info": {
+            "name": "Stale Price Buyer",
+            "phone": "0700000204",
+        },
+    })
+
+    assert response.status_code == 409, response.text
+
+    detail = response.json()["detail"]
+    assert detail["code"] == "PRICE_CHANGED"
+    assert detail["expected_total"] == 90
+    assert detail["current_total"] == 100
+
+    product = db.products.find_one({"_id": first["_id"]})
+    assert product["stock"] == 5
+    assert product.get("reserved", 0) == 0
+
+    assert db.orders.count_documents({
+        "shop_id": shop["_id"],
+        "customer_info.phone": "0700000204",
+    }) == 0

@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from backend.db.mongo import get_db
 from backend.core.deps import require_roles
 from datetime import datetime, timedelta
+import math
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -270,7 +271,7 @@ def create_online_order(
     if payment_method == "mpesa" and not mpesa_configured:
         raise HTTPException(
             status_code=400,
-            detail="M-Pesa is not configured for this shop. Choose pay on pickup.",
+            detail="M-Pesa is not configured for this shop. Choose pay on delivery.",
         )
 
     # Guest vs logged-in (customer auth is no longer required)
@@ -345,6 +346,25 @@ def create_online_order(
             if res.get("variant_name"):
                 line["variant_name"] = res["variant_name"]
             order_items.append(line)
+
+        # Browser total is a comparison only; server-resolved prices remain authoritative.
+        # Roll back stock reservations if a stale cart would charge a different amount.
+        expected_total = payload.get("expected_total")
+        if expected_total is not None:
+            try:
+                expected_total = float(expected_total)
+            except (TypeError, ValueError, OverflowError):
+                raise HTTPException(status_code=400, detail="Invalid checkout total. Please refresh your cart.")
+            if not math.isfinite(expected_total) or abs(expected_total - round(total, 2)) > 0.009:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "PRICE_CHANGED",
+                        "message": "A product price changed. Your order was not placed. Please refresh your cart and review the updated total.",
+                        "expected_total": round(expected_total, 2),
+                        "current_total": round(total, 2),
+                    },
+                )
 
         order_id = str(_uuid.uuid4())
         now = _dt.now(_tz.utc).isoformat()
