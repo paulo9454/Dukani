@@ -89,16 +89,22 @@ def add_credit_payment(db, reference="mpesa-test-001"):
     })
 
 
-def callback(reference, result_code=0):
-    return {
-        "Body": {
-            "stkCallback": {
-                "CheckoutRequestID": reference,
-                "ResultCode": result_code,
-                "ResultDesc": "Success" if result_code == 0 else "Failed",
-            }
-        }
+def callback(reference, result_code=0, amount=200, include_metadata=True):
+    stk_callback = {
+        "CheckoutRequestID": reference,
+        "ResultCode": result_code,
+        "ResultDesc": "Success" if result_code == 0 else "Failed",
     }
+
+    if include_metadata:
+        stk_callback["CallbackMetadata"] = {
+            "Item": [
+                {"Name": "Amount", "Value": amount},
+                {"Name": "MpesaReceiptNumber", "Value": "TEST-RECEIPT"},
+            ]
+        }
+
+    return {"Body": {"stkCallback": stk_callback}}
 
 
 def test_successful_credit_callback_updates_balance_and_history(callback_db):
@@ -160,3 +166,66 @@ def test_late_failure_does_not_reverse_success(callback_db):
     assert db.credit_payments_history.count_documents({
         "reference": "mpesa-test-001"
     }) == 1
+
+
+
+def add_pending_order_payment(db, amount=200.0):
+    db.orders.insert_one({
+        "_id": "order-001",
+        "shop_id": "shop-001",
+        "total": 500.0,
+        "payment_status": "pending",
+        "status": "pending",
+        "stock_restored": False,
+        "reservation_committed": False,
+    })
+
+    db.payments.insert_one({
+        "_id": "order-payment-001",
+        "reference": "order-stk-001",
+        "provider": "mpesa",
+        "status": "pending",
+        "amount": amount,
+        "currency": "KES",
+        "shop_id": "shop-001",
+        "order_id": "order-001",
+        "payment_type": "order",
+    })
+
+
+def test_success_callback_with_wrong_amount_does_not_settle_order(callback_db):
+    db, order_updates = callback_db
+    add_pending_order_payment(db, amount=200.0)
+
+    payments_router.mpesa_callback(
+        callback("order-stk-001", amount=199)
+    )
+
+    payment = db.payments.find_one({"reference": "order-stk-001"})
+    order = db.orders.find_one({"_id": "order-001"})
+
+    assert order_updates == []
+    assert payment["status"] == "pending"
+    assert payment.get("mpesa_callback_state") != "completed"
+    assert order["payment_status"] == "pending"
+    assert order["reservation_committed"] is False
+    assert order["stock_restored"] is False
+
+
+def test_success_callback_without_amount_does_not_settle_order(callback_db):
+    db, order_updates = callback_db
+    add_pending_order_payment(db, amount=200.0)
+
+    payments_router.mpesa_callback(
+        callback("order-stk-001", include_metadata=False)
+    )
+
+    payment = db.payments.find_one({"reference": "order-stk-001"})
+    order = db.orders.find_one({"_id": "order-001"})
+
+    assert order_updates == []
+    assert payment["status"] == "pending"
+    assert payment.get("mpesa_callback_state") != "completed"
+    assert order["payment_status"] == "pending"
+    assert order["reservation_committed"] is False
+    assert order["stock_restored"] is False
