@@ -19,6 +19,7 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
   const [showAdd, setShowAdd] = useState(false);
   const [historyFor, setHistoryFor] = useState(null);
   const [millCardsFor, setMillCardsFor] = useState(null);
+  const [statementFor, setStatementFor] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -202,6 +203,14 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
                   🕓 History
                 </button>
                 <button
+                  onClick={() => setStatementFor(c)}
+                  data-testid={`creditor-${c._id}-statement`}
+                  style={btn("#2563eb")}
+                  disabled={(c.balance || 0) <= 0}
+                >
+                  📄 Statement / WhatsApp
+                </button>
+                <button
                   onClick={() => setMillCardsFor(c)}
                   data-testid={`creditor-${c._id}-accept-mill-cards`}
                   style={btn("#0f766e")}
@@ -230,6 +239,12 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
           onClose={() => setHistoryFor(null)}
         />
       )}
+      {statementFor && (
+        <StatementModal
+          credit={statementFor}
+          onClose={() => setStatementFor(null)}
+        />
+      )}
       {millCardsFor && (
         <MillCardsModal
           credit={millCardsFor}
@@ -241,6 +256,66 @@ export default function CreditorsPanel({ shopId, allShops = [], onClose }) {
         />
       )}
     </div>
+  );
+}
+
+
+function StatementModal({ credit, onClose }) {
+  const [statement, setStatement] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await API.get(`/api/credit-statements/${credit._id}`);
+        if (!cancelled) setStatement(res.data);
+      } catch (err) {
+        if (!cancelled) setError(err?.response?.data?.detail || "Could not load statement.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [credit._id]);
+
+  const openWhatsApp = async () => {
+    if (!statement?.whatsapp_url) return;
+    try {
+      await API.post(`/api/credit-statements/${credit._id}/prepared`);
+      window.open(statement.whatsapp_url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      alert(err?.response?.data?.detail || "Could not prepare statement.");
+    }
+  };
+
+  return (
+    <Modal onClose={onClose} title="📄 Customer credit statement">
+      {loading ? <p>Loading statement…</p> : error ? (
+        <p style={{ color: "#b91c1c" }}>{error}</p>
+      ) : statement ? (
+        <>
+          <div style={{ padding: 12, background: "#f8fafc", borderRadius: 8, marginBottom: 12 }}>
+            <b>{statement.customer_name}</b>
+            <div>{statement.shop_name}</div>
+            <div style={{ marginTop: 8, color: "#475569" }}>Outstanding balance</div>
+            <div style={{ fontSize: 24, fontWeight: 800 }}>KES {Number(statement.balance).toLocaleString()}</div>
+            <div style={{ fontSize: 12, color: "#64748b" }}>As of {statement.as_of?.slice(0, 10)}</div>
+          </div>
+          <div style={{ whiteSpace: "pre-wrap", border: "1px solid #e2e8f0", borderRadius: 8, padding: 12, fontSize: 13 }}>
+            {statement.message}
+          </div>
+          <p style={{ fontSize: 12, color: "#64748b" }}>
+            WhatsApp opens with this message ready. Review it and press Send yourself. Dukani cannot confirm delivery.
+          </p>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <button onClick={onClose} style={btn("#475569")}>Close</button>
+            <button onClick={openWhatsApp} style={btn("#15803d")}>Open WhatsApp</button>
+          </div>
+        </>
+      ) : null}
+    </Modal>
   );
 }
 
