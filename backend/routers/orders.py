@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from backend.db.mongo import get_db
 from backend.core.deps import require_roles
 from datetime import datetime, timedelta
+import math
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -270,7 +271,7 @@ def create_online_order(
     if payment_method == "mpesa" and not mpesa_configured:
         raise HTTPException(
             status_code=400,
-            detail="M-Pesa is not configured for this shop. Choose pay on pickup.",
+            detail="M-Pesa is not configured for this shop. Choose pay on delivery.",
         )
 
     # Guest vs logged-in (customer auth is no longer required)

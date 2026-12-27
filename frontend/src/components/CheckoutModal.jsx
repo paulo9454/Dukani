@@ -157,7 +157,8 @@ export default function CheckoutModal({ open, onClose, slug, shop, cart, onSucce
         }
       }
     } catch (err) {
-      setError(err?.response?.data?.detail || "Checkout failed");
+      const detail = err?.response?.data?.detail;
+      setError(typeof detail === "string" ? detail : detail?.message || "Checkout failed");
     } finally {
       setLoading(false);
     }
