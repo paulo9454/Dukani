@@ -41,45 +41,129 @@ def _credit_for_user(db, user, credit_id):
 def get_statement(credit_id: str, user=Depends(require_roles("owner", "admin"))):
     db = get_db()
     credit, shop = _credit_for_user(db, user, credit_id)
-    # The credit record was tenant-validated above. Scope ledger lookups by its
-    # unique credit identifier so older history rows without shop_id remain visible.
     scope = {"$or": [{"credit_id": credit_id}, {"ledger_id": credit_id}]}
-    rows = list(db.credit_payments_history.find(
+
+    payment_rows = list(db.credit_payments_history.find(
         scope,
-        {"_id": 1, "amount": 1, "method": 1, "type": 1, "created_at": 1},
-    ).sort("created_at", -1).limit(100))
+        {"_id": 1, "amount": 1, "method": 1, "reference": 1, "type": 1, "created_at": 1},
+    ).sort("created_at", 1).limit(500))
     ledger_rows = list(db.credit_ledger.find(
         scope,
-        {"_id": 1, "amount": 1, "signed_amount": 1, "type": 1, "description": 1, "date": 1, "created_at": 1},
-    ).sort("created_at", -1).limit(100))
-    rows = sorted(rows + ledger_rows, key=lambda row: row.get("created_at") or "", reverse=True)[:100]
-    balance = round(float(credit.get("balance") or 0), 2)
-    now = datetime.now(timezone.utc).isoformat()
+        {"_id": 1, "amount": 1, "signed_amount": 1, "type": 1, "description": 1,
+         "date": 1, "running_balance": 1, "created_at": 1},
+    ).sort("created_at", 1).limit(500))
 
-    def transaction_label(row):
+    # POS credit sales are stored as customer-account transactions. Their metadata
+    # separates the amount charged to debt from any stored customer balance used.
+    account_rows = list(db.customer_account_transactions.find(
+        {"$or": [{"account_id": credit_id}, {"credit_id": credit_id}],
+         "type": "pos_credit_sale"},
+        {"_id": 1, "amount": 1, "type": 1, "description": 1, "metadata": 1, "created_at": 1},
+    ).sort("created_at", 1).limit(500))
+
+    debt_events = []
+    other_purchases = []
+    seen_ids = set()
+
+    for row in payment_rows + ledger_rows:
+        row_id = str(row.get("_id"))
+        if row_id in seen_ids:
+            continue
+        seen_ids.add(row_id)
         entry_type = row.get("type") or "transaction"
         if row.get("signed_amount") is not None:
             signed = float(row.get("signed_amount") or 0)
         elif entry_type in {"credit_payment", "cash_paid"}:
             signed = -abs(float(row.get("amount") or 0))
+        elif entry_type == "credit_initial":
+            # Legacy manual imports may record the amount initially paid.
+            signed = -abs(float(row.get("amount") or 0))
         else:
             signed = abs(float(row.get("amount") or 0))
-        direction = "Payment" if signed < 0 else "Credit"
-        method = row.get("method")
-        detail = f" ({method})" if method else ""
-        description = row.get("description")
-        if description:
-            detail += f" — {description}"
-        date = row.get("date") or (row.get("created_at") or "")[:10] or "Date unavailable"
-        return f"{date}: {direction} KES {abs(signed):,.2f}{detail}"
+        debt_events.append({
+            "id": row_id,
+            "date": row.get("date") or row.get("created_at"),
+            "type": entry_type,
+            "description": row.get("description") or entry_type.replace("_", " ").title(),
+            "amount": round(abs(signed), 2),
+            "signed_amount": round(signed, 2),
+            "method": row.get("method"),
+            "reference": row.get("reference"),
+            "source": "credit_history",
+        })
 
-    statement_lines = [transaction_label(row) for row in rows[:12]]
-    transaction_text = "\n".join(statement_lines) if statement_lines else "No transaction details recorded."
+    for tx in account_rows:
+        metadata = tx.get("metadata") or {}
+        order_id = metadata.get("order_id")
+        order = db.orders.find_one(
+            {"_id": order_id, "shop_id": credit.get("shop_id")},
+            {"_id": 1, "receipt_number": 1, "items": 1, "total": 1, "created_at": 1},
+        ) if order_id else None
+        debt_added = round(float(metadata.get("debt_added") or 0), 2)
+        stored_value_used = round(float(metadata.get("customer_balance_used") or 0), 2)
+        mill_card_used = round(float(metadata.get("mill_card_balance_used") or 0), 2)
+        purchase = {
+            "id": str(tx.get("_id")),
+            "date": tx.get("created_at"),
+            "order_id": order_id,
+            "receipt_number": (order or {}).get("receipt_number"),
+            "items": (order or {}).get("items") or [],
+            "sale_total": round(float(metadata.get("sale_total") or tx.get("amount") or 0), 2),
+            "debt_added": debt_added,
+            "customer_balance_used": stored_value_used,
+            "mill_card_balance_used": mill_card_used,
+        }
+        if debt_added > 0:
+            debt_events.append({
+                "id": str(tx.get("_id")),
+                "date": tx.get("created_at"),
+                "type": "credit_purchase",
+                "description": "POS credit purchase",
+                "amount": debt_added,
+                "signed_amount": debt_added,
+                "receipt_number": purchase["receipt_number"],
+                "order_id": order_id,
+                "items": purchase["items"],
+                "source": "pos_order" if order else "account_transaction",
+            })
+        if stored_value_used > 0 or mill_card_used > 0:
+            other_purchases.append(purchase)
+
+    debt_events.sort(key=lambda item: str(item.get("date") or ""))
+    other_purchases.sort(key=lambda item: str(item.get("date") or ""))
+
+    # Preserve the account's authoritative current debt. Build a chronological
+    # running balance from the recorded debt-affecting events for customer review.
+    balance = round(float(credit.get("debt_balance", credit.get("balance")) or 0), 2)
+    net_recorded_change = round(sum(float(event["signed_amount"]) for event in debt_events), 2)
+    opening_balance = round(max(balance - net_recorded_change, 0.0), 2)
+    running = opening_balance
+    for event in debt_events:
+        running = round(max(running + float(event["signed_amount"]), 0.0), 2)
+        event["running_balance"] = running
+    history_reconciles = (not debt_events) or abs(running - balance) < 0.02
+    if debt_events:
+        debt_events[-1]["current_balance"] = balance
+    now = datetime.now(timezone.utc).isoformat()
+
+    def money(value):
+        return f"KES {float(value or 0):,.2f}"
+
+    lines = []
+    for event in debt_events[-12:]:
+        direction = "Payment" if event["signed_amount"] < 0 else "Credit"
+        lines.append(f"{str(event.get('date') or '')[:10]}: {direction} {money(event['amount'])} — {event['description']}")
+        if event.get("items"):
+            for item in event["items"]:
+                name = item.get("name") or "Item"
+                qty = item.get("qty") or item.get("quantity") or 1
+                subtotal = item.get("subtotal") or item.get("total") or 0
+                lines.append(f"  • {name} × {qty}: {money(subtotal)}")
+    transaction_text = "\n".join(lines) if lines else "No debt transaction details recorded."
     message = (
         f"Hello {credit.get('customer_name') or credit.get('name') or 'Customer'},\n\n"
         f"Credit statement from {shop.get('name') or 'our shop'} as of {now[:10]}:\n\n"
-        f"{transaction_text}\n\n"
-        f"Outstanding balance: KES {balance:,.2f}\n\n"
+        f"{transaction_text}\n\nOutstanding balance: {money(balance)}\n\n"
         "If you have already paid, kindly contact us so we can update our records. Thank you."
     )
     return {
@@ -89,8 +173,12 @@ def get_statement(credit_id: str, user=Depends(require_roles("owner", "admin")))
         "customer_name": credit.get("customer_name") or credit.get("name"),
         "phone": credit.get("phone") or "",
         "balance": balance,
+        "opening_balance": opening_balance,
+        "history_reconciles": history_reconciles,
         "as_of": now,
-        "transactions": rows,
+        "transactions": debt_events,
+        "debt_transactions": debt_events,
+        "other_account_purchases": other_purchases,
         "message": message,
         "whatsapp_url": f"https://wa.me/{_whatsapp_number(credit.get('phone'))}?text={quote(message)}" if _whatsapp_number(credit.get("phone")) else f"https://wa.me/?text={quote(message)}",
     }
