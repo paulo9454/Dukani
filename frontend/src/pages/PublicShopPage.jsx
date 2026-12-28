@@ -328,18 +328,104 @@ export default function PublicShopPage({ slug }) {
         </nav>
       </header>
 
-      {/* SHOP HERO — owner-branded storefront */}
-      <div
+      {/* BRANDED SHOP HERO */}
+      <section
+        aria-label={`${shop?.name || "Shop"} introduction`}
         style={{
           ...heroBanner,
+          position: "relative",
+          overflow: "hidden",
+          minHeight: 270,
+          display: "flex",
+          alignItems: "center",
           backgroundImage: shop?.banner
-            ? `linear-gradient(rgba(15,23,42,0.68), rgba(15,23,42,0.76)), url("${shop.banner}")`
-            : undefined,
+            ? `linear-gradient(90deg, rgba(15,23,42,0.88), rgba(15,23,42,0.48)), url("${shop.banner}")`
+            : "linear-gradient(120deg, #064e3b 0%, #0f766e 52%, #0e9488 100%)",
           backgroundSize: "cover",
           backgroundPosition: "center",
+          padding: "42px clamp(20px, 5vw, 64px)",
         }}
       >
-      </div>
+        <div style={{
+          width: "100%",
+          maxWidth: 1200,
+          margin: "0 auto",
+          display: "flex",
+          alignItems: "center",
+          gap: 22,
+          flexWrap: "wrap",
+        }}>
+          {shop?.logo && (
+            <img
+              src={shop.logo}
+              alt={`${shop.name} logo`}
+              style={{
+                width: 82,
+                height: 82,
+                objectFit: "cover",
+                borderRadius: 16,
+                border: "2px solid rgba(255,255,255,0.65)",
+                background: "#fff",
+                boxShadow: "0 8px 24px rgba(0,0,0,0.2)",
+              }}
+            />
+          )}
+          <div style={{ flex: "1 1 280px", minWidth: 0 }}>
+            <span style={{
+              display: "inline-block",
+              padding: "5px 12px",
+              marginBottom: 12,
+              borderRadius: 999,
+              background: "rgba(255,255,255,0.16)",
+              color: "#fff",
+              fontSize: 12,
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+            }}>
+              Welcome to our store
+            </span>
+            <h1 style={{
+              color: "#fff",
+              fontSize: "clamp(28px, 5vw, 46px)",
+              lineHeight: 1.12,
+              margin: "0 0 12px",
+              fontWeight: 850,
+              letterSpacing: "-0.035em",
+            }}>
+              {shop?.name || "Discover our shop"}
+            </h1>
+            <p style={{
+              color: "rgba(255,255,255,0.92)",
+              fontSize: 16,
+              lineHeight: 1.65,
+              maxWidth: 650,
+              margin: "0 0 22px",
+            }}>
+              {shop?.description || "Discover our products, explore our collection and shop with ease."}
+            </p>
+            <a
+              href="#shop-products"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                minHeight: 46,
+                padding: "11px 22px",
+                borderRadius: 9,
+                background: "#fff",
+                color: "#065f46",
+                fontWeight: 800,
+                fontSize: 14,
+                textDecoration: "none",
+                boxShadow: "0 4px 14px rgba(0,0,0,0.16)",
+              }}
+            >
+              Explore products <span aria-hidden="true" style={{ marginLeft: 9 }}>→</span>
+            </a>
+          </div>
+        </div>
+      </section>
 
       {/* EXPANDABLE PRODUCT SEARCH */}
       {searchOpen && (
@@ -379,7 +465,7 @@ export default function PublicShopPage({ slug }) {
       )}
 
       {/* PRODUCTS GRID */}
-      <div style={{ padding: "20px 24px 100px", maxWidth: 1200, margin: "0 auto" }}>
+      <div id="shop-products" style={{ padding: "32px 24px 100px", maxWidth: 1200, margin: "0 auto", scrollMarginTop: 85 }}>
         <h2 style={{ marginTop: 0, color: "#0f172a", fontSize: 22 }}>
           Shop products
         </h2>
@@ -444,7 +530,7 @@ export default function PublicShopPage({ slug }) {
                   style={cardStyle}
                 >
                   <div style={{ position: "relative", borderRadius: 8, overflow: "hidden", background: "#f1f5f9" }}>
-                    <ProductImage product={p} alt={p.name} height={100} />
+                    <ProductImage product={p} alt={p.name} height={180} />
                     {!inStock && (
                       <span style={outOfStockBadge}>Out of stock</span>
                     )}
